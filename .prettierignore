@@ -1,0 +1,9 @@
+node_modules
+dist
+coverage
+pnpm-lock.yaml
+*.tsbuildinfo
+database/prisma/migrations
+database/seed/twiggy_genie_v1
+tests/evaluations/fixtures
+twiggy_genie_v1

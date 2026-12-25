@@ -1,0 +1,12 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/shared" },
+    { "path": "./packages/ai-engine" },
+    { "path": "./packages/mcp-server" },
+    { "path": "./packages/recommendation-engine" },
+    { "path": "./apps/api" },
+    { "path": "./apps/web" },
+    { "path": "./database" }
+  ]
+}
