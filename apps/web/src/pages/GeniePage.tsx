@@ -7,13 +7,19 @@ import {
   CheckCircle2,
   Loader2,
   MessageSquarePlus,
+  Mic,
+  MicOff,
   PanelLeft,
+  Pause,
+  Play,
   Send,
   ShieldAlert,
   Sparkles,
   Square,
   Trash2,
   User,
+  Volume2,
+  VolumeX,
   Wrench,
   XCircle,
 } from 'lucide-react';
@@ -21,6 +27,8 @@ import {
   ApiClientError,
   genieApi,
   type ConversationDetailDto,
+  type GenieLanguageDto,
+  type GenieLanguagePreferenceDto,
   type GeniePendingActionDto,
   type GenieStructuredDataDto,
   type GenieToolEventDto,
@@ -34,6 +42,7 @@ import {
   parseGenieStructuredData,
 } from '../lib/genie-helpers';
 import { CART_QUERY_KEY } from '../lib/use-cart';
+import { useSpeechSynthesis, useVoiceRecognition } from '../lib/use-voice-genie';
 import { cn } from '../lib/cn';
 import { useGenieStore } from '../stores/genie-store';
 import { useUiStore } from '../stores/ui-store';
@@ -47,12 +56,29 @@ interface ChatBubble {
   content: string;
   createdAt: string;
   intent?: string | undefined;
+  language?: GenieLanguageDto | undefined;
   toolEvents: GenieToolEventDto[];
   pendingAction?: GeniePendingActionDto | null | undefined;
   untrustedDataNotice?: string | undefined;
   structuredData?: GenieStructuredDataDto | undefined;
   errorMessage?: string | undefined;
   isStreaming?: boolean | undefined;
+}
+
+function asGenieLanguage(raw: unknown): GenieLanguageDto | undefined {
+  if (raw === 'en' || raw === 'hi' || raw === 'hinglish') return raw;
+  return undefined;
+}
+
+function formatLanguageBadge(lang: GenieLanguageDto): string {
+  switch (lang) {
+    case 'hi':
+      return 'हिन्दी';
+    case 'hinglish':
+      return 'Hinglish';
+    case 'en':
+      return 'EN';
+  }
 }
 
 function mapServerMessages(detail: ConversationDetailDto): ChatBubble[] {
@@ -65,12 +91,14 @@ function mapServerMessages(detail: ConversationDetailDto): ChatBubble[] {
       .filter((t): t is string => typeof t === 'string')
       .map((tool) => ({ tool, status: 'completed' }));
     const structuredData = parseGenieStructuredData(meta.structuredData);
+    const language = asGenieLanguage(meta.language);
     mapped.push({
       id: m.id,
       role: m.role,
       content: m.content,
       createdAt: m.createdAt,
       intent: typeof meta.intent === 'string' ? meta.intent : undefined,
+      ...(language ? { language } : {}),
       toolEvents,
       ...(structuredData ? { structuredData } : {}),
     });
@@ -177,6 +205,20 @@ export function GeniePage() {
   const setDraftMessage = useGenieStore((s) => s.setDraftMessage);
   const isStreaming = useGenieStore((s) => s.isStreaming);
   const setStreaming = useGenieStore((s) => s.setStreaming);
+  const preferredLanguage = useGenieStore((s) => s.preferredLanguage);
+  const setPreferredLanguage = useGenieStore((s) => s.setPreferredLanguage);
+  const voiceResponsesEnabled = useGenieStore((s) => s.voiceResponsesEnabled);
+  const setVoiceResponsesEnabled = useGenieStore((s) => s.setVoiceResponsesEnabled);
+
+  const tts = useSpeechSynthesis();
+  const voice = useVoiceRecognition({
+    languagePreference: preferredLanguage,
+    onFinalTranscript: (transcript) => {
+      const current = useGenieStore.getState().draftMessage;
+      const merged = current.trim().length > 0 ? `${current.trim()} ${transcript}` : transcript;
+      setDraftMessage(merged.slice(0, 2000));
+    },
+  });
 
   const [messages, setMessages] = useState<ChatBubble[]>([]);
   const [chatError, setChatError] = useState<string | null>(null);
@@ -272,8 +314,28 @@ export function GeniePage() {
     abortRef.current?.abort();
   };
 
+  const handleToggleVoiceReplies = () => {
+    if (voiceResponsesEnabled) {
+      tts.stop();
+      setVoiceResponsesEnabled(false);
+    } else {
+      setVoiceResponsesEnabled(true);
+    }
+  };
+
+  const handleMicToggle = () => {
+    if (voice.listening) {
+      voice.stop();
+    } else {
+      tts.stop();
+      voice.start();
+    }
+  };
+
   const handleNewConversation = () => {
     abortRef.current?.abort();
+    voice.stop();
+    tts.stop();
     skipNextHydrateRef.current = null;
     setActiveConversationId(null);
     setMessages([]);
@@ -288,6 +350,8 @@ export function GeniePage() {
       return;
     }
     abortRef.current?.abort();
+    voice.stop();
+    tts.stop();
     skipNextHydrateRef.current = null;
     setChatError(null);
     setStreaming(false);
@@ -300,6 +364,8 @@ export function GeniePage() {
     if (!text || sendingRef.current || isStreaming) return;
 
     sendingRef.current = true;
+    voice.stop();
+    tts.stop();
     setStreaming(true);
     setChatError(null);
     setDraftMessage('');
@@ -335,6 +401,7 @@ export function GeniePage() {
         {
           message: text,
           ...(activeConversationId ? { conversationId: activeConversationId } : {}),
+          ...(preferredLanguage !== 'auto' ? { preferredLanguage } : {}),
         },
         (event) => {
           switch (event.type) {
@@ -346,7 +413,11 @@ export function GeniePage() {
               break;
             }
             case 'intent': {
-              patchAssistant((b) => ({ ...b, intent: event.intent }));
+              patchAssistant((b) => ({
+                ...b,
+                intent: event.intent,
+                ...(event.language ? { language: event.language } : {}),
+              }));
               break;
             }
             case 'tool_start': {
@@ -414,6 +485,7 @@ export function GeniePage() {
                 ...b,
                 content: resp.reply || b.content,
                 intent: resp.intent,
+                ...(resp.language ? { language: resp.language } : {}),
                 toolEvents: resp.toolEvents.length > 0 ? [...resp.toolEvents] : b.toolEvents,
                 pendingAction: resp.pendingAction,
                 untrustedDataNotice: resp.untrustedDataNotice,
@@ -534,7 +606,7 @@ export function GeniePage() {
   );
 
   return (
-    <div className="flex h-[calc(100vh-8rem)] min-h-[540px] gap-5">
+    <div className="flex h-[calc(100dvh-7.5rem)] min-h-[460px] gap-5 lg:h-[calc(100vh-8rem)] lg:min-h-[540px]">
       {/* Desktop Conversation Sidebar */}
       <aside
         aria-label="Conversation history"
@@ -545,7 +617,7 @@ export function GeniePage() {
 
       {/* Main Chat Panel */}
       <section className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-3xl border border-border bg-surface shadow-[var(--shadow-card)]">
-        <header className="flex items-center justify-between gap-3 border-b border-border bg-surface px-5 py-3.5">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -568,14 +640,71 @@ export function GeniePage() {
             </div>
           </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleNewConversation}
-            leftIcon={<MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />}
-          >
-            New chat
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={voice.supported ? 'success' : 'neutral'}>
+              {voice.supported ? (
+                <>
+                  <Mic className="mr-1 h-3 w-3" aria-hidden="true" />
+                  Mic ready
+                </>
+              ) : (
+                <>
+                  <MicOff className="mr-1 h-3 w-3" aria-hidden="true" />
+                  Mic unavailable
+                </>
+              )}
+            </Badge>
+            {tts.supported ? (
+              <button
+                type="button"
+                aria-label={
+                  voiceResponsesEnabled ? 'Disable spoken responses' : 'Enable spoken responses'
+                }
+                aria-pressed={voiceResponsesEnabled}
+                onClick={handleToggleVoiceReplies}
+                className={cn(
+                  'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors',
+                  voiceResponsesEnabled
+                    ? 'border-primary/30 bg-primary-light text-primary'
+                    : 'border-border-strong bg-bg text-ink-muted hover:bg-surface-muted',
+                )}
+              >
+                {voiceResponsesEnabled ? (
+                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">
+                  {voiceResponsesEnabled ? 'Voice on' : 'Voice off'}
+                </span>
+              </button>
+            ) : null}
+            <label htmlFor="genie-language" className="sr-only">
+              Response language
+            </label>
+            <select
+              id="genie-language"
+              aria-label="Response language"
+              value={preferredLanguage}
+              onChange={(e) => {
+                setPreferredLanguage(e.target.value as GenieLanguagePreferenceDto);
+              }}
+              className="h-9 rounded-xl border border-border-strong bg-bg px-2.5 text-xs font-medium text-ink focus:border-primary focus:outline-none"
+            >
+              <option value="auto">Auto (EN / हिं / Hinglish)</option>
+              <option value="en">English</option>
+              <option value="hi">हिन्दी (Hindi)</option>
+              <option value="hinglish">Hinglish</option>
+            </select>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleNewConversation}
+              leftIcon={<MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />}
+            >
+              New chat
+            </Button>
+          </div>
         </header>
 
         {chatError ? (
@@ -595,7 +724,10 @@ export function GeniePage() {
           </div>
         ) : null}
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5" aria-live="polite">
+        <div
+          className="flex-1 space-y-4 overflow-y-auto px-3 py-4 sm:px-5 sm:py-5"
+          aria-live="polite"
+        >
           {conversationDetailQuery.isLoading && activeConversationId ? (
             <div className="flex h-full items-center justify-center">
               <LoadingSpinner label="Loading conversation…" />
@@ -635,7 +767,7 @@ export function GeniePage() {
 
                 <div
                   className={cn(
-                    'min-w-0 rounded-2xl px-4 py-3 text-sm',
+                    'min-w-0 rounded-2xl px-3.5 py-2.5 text-sm break-words sm:px-4 sm:py-3',
                     msg.role === 'USER'
                       ? 'max-w-[85%] bg-primary text-white sm:max-w-[75%]'
                       : msg.structuredData
@@ -650,7 +782,57 @@ export function GeniePage() {
                     {msg.intent && msg.role === 'ASSISTANT' ? (
                       <Badge variant="lime">{msg.intent.replaceAll('_', ' ')}</Badge>
                     ) : null}
+                    {msg.language && msg.role === 'ASSISTANT' ? (
+                      <Badge variant="neutral">{formatLanguageBadge(msg.language)}</Badge>
+                    ) : null}
                     {msg.createdAt ? <span>{formatMessageTime(msg.createdAt)}</span> : null}
+                    {msg.role === 'ASSISTANT' &&
+                    msg.content &&
+                    !msg.isStreaming &&
+                    tts.supported &&
+                    voiceResponsesEnabled ? (
+                      <span className="ml-auto inline-flex items-center gap-1">
+                        {tts.speakingId === msg.id ? (
+                          <>
+                            <button
+                              type="button"
+                              aria-label={tts.paused ? 'Resume speech' : 'Pause speech'}
+                              onClick={() => {
+                                if (tts.paused) tts.resume();
+                                else tts.pause();
+                              }}
+                              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-border-strong bg-surface text-primary hover:bg-primary-light"
+                            >
+                              {tts.paused ? (
+                                <Play className="h-3 w-3" aria-hidden="true" />
+                              ) : (
+                                <Pause className="h-3 w-3" aria-hidden="true" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Stop speech"
+                              onClick={tts.stop}
+                              className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-danger/30 bg-danger-soft text-danger hover:opacity-90"
+                            >
+                              <Square className="h-2.5 w-2.5" aria-hidden="true" />
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label="Read response aloud"
+                            onClick={() => {
+                              tts.speak(msg.id, msg.content, msg.language ?? preferredLanguage);
+                            }}
+                            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border bg-surface px-1.5 text-[10px] font-medium text-ink-muted hover:border-primary hover:text-primary"
+                          >
+                            <Play className="h-2.5 w-2.5" aria-hidden="true" />
+                            Listen
+                          </button>
+                        )}
+                      </span>
+                    ) : null}
                   </div>
 
                   {msg.content ? (
@@ -701,9 +883,86 @@ export function GeniePage() {
             e.preventDefault();
             void sendMessage(draftMessage);
           }}
-          className="border-t border-border bg-surface p-4"
+          className="border-t border-border bg-surface p-3 sm:p-4"
         >
+          {voice.listening ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary-light px-3 py-2 text-xs text-primary"
+            >
+              <span className="inline-flex items-center gap-2 font-medium">
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-75" />
+                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-accent" />
+                </span>
+                Listening ({voice.activeLocale})…
+                {voice.interimTranscript ? (
+                  <span className="font-normal text-ink">“{voice.interimTranscript}”</span>
+                ) : (
+                  <span className="font-normal text-ink-muted">Speak your food request</span>
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={voice.stop}
+                className="cursor-pointer font-semibold underline"
+              >
+                Stop mic
+              </button>
+            </div>
+          ) : null}
+
+          {voice.error ? (
+            <div
+              role="alert"
+              className="mb-2.5 flex items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger"
+            >
+              <span>{voice.error}</span>
+              <button
+                type="button"
+                onClick={voice.clearError}
+                className="cursor-pointer font-semibold underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          ) : null}
+
+          {tts.statusMessage ? (
+            <p className="mb-2 rounded-lg bg-bg px-3 py-1.5 text-[11px] text-ink-muted">
+              {tts.statusMessage}
+            </p>
+          ) : null}
+
           <div className="flex items-end gap-2">
+            <button
+              type="button"
+              disabled={isStreaming}
+              aria-label={voice.listening ? 'Stop voice input' : 'Start voice input'}
+              aria-pressed={voice.listening}
+              title={
+                voice.supported
+                  ? `Voice input (${voice.activeLocale})`
+                  : 'Voice input not supported in this browser'
+              }
+              onClick={handleMicToggle}
+              className={cn(
+                'inline-flex h-[46px] w-[46px] shrink-0 cursor-pointer items-center justify-center rounded-2xl border transition-colors disabled:opacity-50',
+                voice.listening
+                  ? 'border-accent bg-accent text-white'
+                  : voice.supported
+                    ? 'border-border-strong bg-bg text-primary hover:border-primary hover:bg-primary-light'
+                    : 'border-border bg-bg text-ink-subtle',
+              )}
+            >
+              {voice.listening ? (
+                <MicOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Mic className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
             <textarea
               rows={2}
               maxLength={2000}
@@ -714,7 +973,7 @@ export function GeniePage() {
                 setDraftMessage(e.target.value);
               }}
               onKeyDown={handleKeyDown}
-              placeholder="Ask AI Genie about food, diets, menus, cart, or orders… (Enter to send, Shift+Enter for new line)"
+              placeholder="Ask AI Genie or tap the mic to speak… Review text before sending."
               className="max-h-36 min-h-[46px] flex-1 resize-y rounded-2xl border border-border-strong bg-bg px-4 py-2.5 text-sm text-ink placeholder:text-ink-subtle focus:border-primary focus:outline-none disabled:opacity-60"
             />
             {isStreaming ? (
@@ -741,8 +1000,8 @@ export function GeniePage() {
             )}
           </div>
           <p className="mt-2 text-[10px] text-ink-subtle">
-            AI Genie never places orders automatically or reveals credentials. Final confirmation
-            always happens on Checkout.
+            Voice only converts speech to editable text and never bypasses checkout confirmation. AI
+            Genie never places orders automatically or reveals credentials.
           </p>
         </form>
       </section>

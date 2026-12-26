@@ -144,6 +144,64 @@ export function createPrismaRepositories(prisma: PrismaClient): ApiRepositories 
         });
       },
 
+      async updatePasswordHash(userId: string, passwordHash: string): Promise<void> {
+        await prisma.user.update({
+          where: { id: userId },
+          data: { passwordHash },
+        });
+      },
+
+      async anonymizeAndDeactivateUser(userId, input): Promise<void> {
+        await prisma.$transaction(
+          async (tx) => {
+            await tx.refreshToken.updateMany({
+              where: { userId, revokedAt: null },
+              data: { revokedAt: input.revokedAt },
+            });
+
+            await tx.user.update({
+              where: { id: userId },
+              data: {
+                isActive: false,
+                email: input.anonymizedEmail,
+                passwordHash: input.scrambledPasswordHash,
+              },
+            });
+
+            const profile = await tx.userProfile.findUnique({
+              where: { userId },
+              select: { id: true },
+            });
+            if (profile) {
+              await tx.userDietaryPreference.deleteMany({ where: { userProfileId: profile.id } });
+              await tx.userAllergy.deleteMany({ where: { userProfileId: profile.id } });
+              await tx.userProfile.update({
+                where: { id: profile.id },
+                data: {
+                  fullName: 'Deleted User',
+                  phone: null,
+                  preferredCity: null,
+                  cuisinePreferences: [],
+                  spicePreference: null,
+                  budgetMin: null,
+                  budgetMax: null,
+                  defaultAddressId: null,
+                },
+              });
+            }
+
+            await tx.address.deleteMany({ where: { userId } });
+            await tx.cart.deleteMany({ where: { userId } });
+            await tx.favoriteDish.deleteMany({ where: { userId } });
+            await tx.favoriteRestaurant.deleteMany({ where: { userId } });
+            await tx.notification.deleteMany({ where: { userId } });
+            await tx.conversation.deleteMany({ where: { userId } });
+            await tx.checkoutConfirmation.deleteMany({ where: { userId } });
+          },
+          { timeout: 30_000, maxWait: 10_000 },
+        );
+      },
+
       async createRefreshToken(input: CreateRefreshTokenInput): Promise<StoredRefreshToken> {
         const token = await prisma.refreshToken.create({
           data: {

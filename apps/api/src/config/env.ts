@@ -65,6 +65,16 @@ const envSchema = z.object({
   AI_INPUT_COST_PER_1M_USD: z.coerce.number().min(0).optional(),
   AI_OUTPUT_COST_PER_1M_USD: z.coerce.number().min(0).optional(),
   RECOMMENDATION_CACHE_TTL_SECONDS: z.coerce.number().int().min(10).max(3600).default(300),
+  WEATHER_PROVIDER: z.preprocess(
+    (v) =>
+      typeof v === 'string' && v.trim().length === 0
+        ? undefined
+        : v?.toString().trim().toLowerCase(),
+    z.enum(['open_meteo', 'none']).default('open_meteo'),
+  ),
+  WEATHER_CACHE_TTL_SECONDS: z.coerce.number().int().min(60).max(7200).default(1800),
+  SLOW_REQUEST_THRESHOLD_MS: z.coerce.number().int().min(100).max(30_000).default(1500),
+  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(10_000),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

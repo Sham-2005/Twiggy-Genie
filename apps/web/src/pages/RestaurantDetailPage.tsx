@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Heart,
   Lock,
   MapPin,
   Store,
@@ -18,6 +19,7 @@ import { SearchBar } from '../components/ui/search-bar';
 import { commerceApi } from '../lib/api-client';
 import { useCartMutations, useCartQuery } from '../lib/use-cart';
 import { useDebouncedValue } from '../lib/use-debounce';
+import { useFavoriteIdsQuery, useFavoriteMutations } from '../lib/use-favorites';
 import { useUserProfileSummary } from '../lib/use-profile';
 import { cn } from '../lib/cn';
 
@@ -27,6 +29,8 @@ export function RestaurantDetailPage() {
   const { restaurantId = '' } = useParams();
   const navigate = useNavigate();
   const { savedAllergyCodes, defaultCoords } = useUserProfileSummary();
+  const favoritesQuery = useFavoriteIdsQuery();
+  const { toggleDish, toggleRestaurant, isDishBusy, isRestaurantBusy } = useFavoriteMutations();
   const cartQuery = useCartQuery();
   const { addItem } = useCartMutations();
   const [addingDishId, setAddingDishId] = useState<string | null>(null);
@@ -125,8 +129,41 @@ export function RestaurantDetailPage() {
             <p className="max-w-2xl text-sm text-white/80">{restaurant.description}</p>
           </div>
           <div className="flex flex-col items-start gap-2 sm:items-end">
-            <div className="rounded-xl bg-white px-3 py-1.5">
-              <RatingDisplay rating={restaurant.rating} />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-label={
+                  favoritesQuery.restaurantIdSet.has(restaurant.id)
+                    ? `Remove ${restaurant.name} from favorites`
+                    : `Save ${restaurant.name} to favorites`
+                }
+                aria-pressed={favoritesQuery.restaurantIdSet.has(restaurant.id)}
+                disabled={isRestaurantBusy(restaurant.id)}
+                onClick={() => {
+                  toggleRestaurant(
+                    restaurant.id,
+                    favoritesQuery.restaurantIdSet.has(restaurant.id),
+                  );
+                }}
+                className={cn(
+                  'inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors disabled:opacity-60',
+                  favoritesQuery.restaurantIdSet.has(restaurant.id)
+                    ? 'border-accent bg-surface text-accent'
+                    : 'border-white/30 bg-white/15 text-white hover:bg-white/25',
+                )}
+              >
+                <Heart
+                  className={cn(
+                    'h-4 w-4',
+                    favoritesQuery.restaurantIdSet.has(restaurant.id) && 'fill-current',
+                  )}
+                  aria-hidden="true"
+                />
+                {favoritesQuery.restaurantIdSet.has(restaurant.id) ? 'Saved' : 'Save'}
+              </button>
+              <div className="rounded-xl bg-white px-3 py-1.5">
+                <RatingDisplay rating={restaurant.rating} />
+              </div>
             </div>
             <p className="text-xs text-white/80">
               {priceLabel} · {restaurant.dishCount} menu items
@@ -328,6 +365,9 @@ export function RestaurantDetailPage() {
                   dish={dish}
                   cartQuantity={cartQtyByDishId.get(dish.id)}
                   adding={addItem.isPending && addingDishId === dish.id}
+                  isFavorite={favoritesQuery.dishIdSet.has(dish.id)}
+                  favoriteBusy={isDishBusy(dish.id)}
+                  onToggleFavorite={toggleDish}
                   onAdd={(dishId) => {
                     setAddingDishId(dishId);
                     addItem.mutate(

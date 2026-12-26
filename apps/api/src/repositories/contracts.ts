@@ -88,6 +88,15 @@ export interface AuthRepository {
   findUserById(id: string): Promise<StoredUser | null>;
   createUserWithProfile(input: CreateUserInput): Promise<StoredUser>;
   updateLastLogin(userId: string, at: Date): Promise<void>;
+  updatePasswordHash(userId: string, passwordHash: string): Promise<void>;
+  anonymizeAndDeactivateUser(
+    userId: string,
+    input: {
+      anonymizedEmail: string;
+      scrambledPasswordHash: string;
+      revokedAt: Date;
+    },
+  ): Promise<void>;
   createRefreshToken(input: CreateRefreshTokenInput): Promise<StoredRefreshToken>;
   findRefreshTokenByHash(tokenHash: string): Promise<StoredRefreshToken | null>;
   revokeRefreshToken(id: string, revokedAt: Date, replacedById?: string): Promise<void>;

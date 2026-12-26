@@ -10,7 +10,13 @@ export interface ApiResponse<T> {
   success: boolean;
   data?: T;
   error?: ApiErrorPayload;
+  requestId?: string;
   timestamp: string;
+}
+
+export interface DependencyCheckStatus {
+  status: ServiceStatus | 'disabled';
+  latencyMs?: number;
 }
 
 export interface HealthCheckResponse {
@@ -20,4 +26,5 @@ export interface HealthCheckResponse {
   environment: string;
   uptimeSeconds: number;
   timestamp: string;
+  checks?: Record<string, DependencyCheckStatus>;
 }

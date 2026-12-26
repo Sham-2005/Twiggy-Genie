@@ -160,6 +160,36 @@ export const profileDetailsSchema = z
 
 export type ProfileDetailsFormValues = z.infer<typeof profileDetailsSchema>;
 
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required.').max(128),
+    newPassword: z
+      .string()
+      .min(8, 'New password must be at least 8 characters long.')
+      .max(128, 'New password must not exceed 128 characters.'),
+    confirmNewPassword: z.string().min(1, 'Please confirm your new password.'),
+  })
+  .refine((data) => data.newPassword === data.confirmNewPassword, {
+    path: ['confirmNewPassword'],
+    message: 'Passwords do not match.',
+  })
+  .refine((data) => data.newPassword !== data.currentPassword, {
+    path: ['newPassword'],
+    message: 'New password must be different from your current password.',
+  });
+
+export type ChangePasswordFormValues = z.infer<typeof changePasswordSchema>;
+
+export const deleteAccountSchema = z.object({
+  currentPassword: z.string().min(1, 'Enter your password to confirm deletion.').max(128),
+  confirmation: z
+    .string()
+    .trim()
+    .refine((val): boolean => val === 'DELETE', { message: 'Type DELETE exactly to confirm.' }),
+});
+
+export type DeleteAccountFormValues = z.infer<typeof deleteAccountSchema>;
+
 export function sanitizeRedirectPath(raw: unknown): string {
   if (typeof raw !== 'string') return '/';
   if (!raw.startsWith('/') || raw.startsWith('//')) return '/';

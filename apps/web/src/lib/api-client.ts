@@ -2,6 +2,13 @@ import {
   API_BASE_PATH,
   type AddressDto,
   type AllergySeverity,
+  type AnalyticsCuisinesDto,
+  type AnalyticsInsightsDto,
+  type AnalyticsOrdersDto,
+  type AnalyticsOverviewDto,
+  type AnalyticsPreferencesDto,
+  type AnalyticsRangePreset,
+  type AnalyticsSpendingDto,
   type ApiResponse,
   type AuthResponse,
   type AuthUserSummary,
@@ -9,16 +16,29 @@ import {
   type CheckoutPreviewDto,
   type DishAvailabilityDto,
   type DishDto,
+  type FavoriteDishItemDto,
+  type FavoriteIdsDto,
+  type FavoriteRestaurantItemDto,
+  type FavoriteStatusDto,
   type FoodCategoryDto,
+  type GroupCheckoutPreviewDto,
+  type GroupOrderDetailDto,
+  type GroupOrderSummaryDto,
+  type GroupPlaceOrderResultDto,
   type HealthCheckResponse,
+  type NotificationDto,
+  type NotificationTypeDto,
   type OrderDto,
   type OrderTrackingDto,
   type PaginatedResponse,
+  type PersonalizationExplanationsDto,
+  type PersonalizationProfileDto,
   type PreferenceOptionDto,
   type RestaurantAvailabilityDto,
   type RestaurantDetailDto,
   type RestaurantSummaryDto,
   type UnifiedSearchResultDto,
+  type UnreadNotificationsCountDto,
   type UserProfileDto,
 } from '@twiggy/shared';
 
@@ -185,7 +205,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       !options.skipRefresh &&
       tokenProvider &&
       !path.startsWith('/auth/refresh') &&
-      !path.startsWith('/auth/login')
+      !path.startsWith('/auth/login') &&
+      !path.startsWith('/auth/change-password') &&
+      !path.startsWith('/auth/delete-account')
     ) {
       const nextToken = await performRefresh();
       if (nextToken) {
@@ -265,6 +287,24 @@ export const authApi = {
     apiRequest<{ loggedOut: true }>('/auth/logout', {
       method: 'POST',
       body: {},
+      skipRefresh: true,
+    }),
+  logoutAll: () =>
+    apiRequest<{ loggedOutAll: true }>('/auth/logout-all', {
+      method: 'POST',
+      body: {},
+      skipRefresh: true,
+    }),
+  changePassword: (input: { currentPassword: string; newPassword: string }) =>
+    apiRequest<{ passwordChanged: true; sessionsRevoked: true }>('/auth/change-password', {
+      method: 'POST',
+      body: input,
+      skipRefresh: true,
+    }),
+  deleteAccount: (input: { currentPassword: string; confirmation: 'DELETE' }) =>
+    apiRequest<{ deleted: true; strategy: 'ANONYMIZED_DEACTIVATION' }>('/auth/delete-account', {
+      method: 'POST',
+      body: input,
       skipRefresh: true,
     }),
   me: (signal?: AbortSignal) => apiRequest<AuthUserSummary>('/auth/me', signal ? { signal } : {}),
@@ -462,12 +502,16 @@ export interface RankedRestaurantRecommendationDto {
 
 export interface CombinedRecommendationsDto {
   context: {
-    mealSlot: 'breakfast' | 'lunch' | 'snacks' | 'dinner' | 'any';
+    mealSlot: 'breakfast' | 'lunch' | 'snacks' | 'dinner' | 'late_night' | 'any';
+    season?: 'summer' | 'monsoon' | 'winter';
+    timezone?: string;
     city: string | null;
     cuisine: string | null;
     maxBudget: number | null;
     maxDeliveryMinutes: number | null;
     weather: 'hot' | 'rainy' | 'cold' | 'clear' | null;
+    weatherSource?: 'open_meteo' | 'explicit' | 'none';
+    weatherSummary?: string | null;
     dietaryCodes: string[];
     excludedAllergens: string[];
   };
@@ -596,10 +640,15 @@ export interface GenieStructuredDataDto {
   orders?: GenieStructuredOrderCardDto[];
 }
 
+export type GenieLanguageDto = 'en' | 'hi' | 'hinglish';
+export type GenieLanguagePreferenceDto = 'auto' | GenieLanguageDto;
+
 export interface GenieAgentResponseDto {
   conversationId: string;
   requestId: string;
   intent: string;
+  language?: GenieLanguageDto;
+  languageSource?: string;
   reply: string;
   requiresClarification: boolean;
   pendingAction: GeniePendingActionDto | null;
@@ -610,7 +659,12 @@ export interface GenieAgentResponseDto {
 
 export type GenieStreamEventDto =
   | { type: 'meta'; conversationId: string; requestId: string }
-  | { type: 'intent'; intent: string; source: 'rules' | 'llm' | 'hybrid' }
+  | {
+      type: 'intent';
+      intent: string;
+      source: 'rules' | 'llm' | 'hybrid';
+      language?: GenieLanguageDto;
+    }
   | { type: 'tool_start'; tool: string }
   | {
       type: 'tool_end';
@@ -644,7 +698,11 @@ function dispatchSseBlock(block: string, onEvent: (event: GenieStreamEventDto) =
 }
 
 async function streamGenieChatInternal(
-  input: { message: string; conversationId?: string },
+  input: {
+    message: string;
+    conversationId?: string;
+    preferredLanguage?: GenieLanguagePreferenceDto;
+  },
   onEvent: (event: GenieStreamEventDto) => void,
   signal?: AbortSignal,
   skipRefresh = false,
@@ -742,14 +800,25 @@ async function streamGenieChatInternal(
 }
 
 export const genieApi = {
-  chat: (input: { message: string; conversationId?: string }, signal?: AbortSignal) =>
+  chat: (
+    input: {
+      message: string;
+      conversationId?: string;
+      preferredLanguage?: GenieLanguagePreferenceDto;
+    },
+    signal?: AbortSignal,
+  ) =>
     apiRequest<GenieAgentResponseDto>('/genie/chat', {
       method: 'POST',
       body: input,
       ...(signal ? { signal } : {}),
     }),
   streamChat: (
-    input: { message: string; conversationId?: string },
+    input: {
+      message: string;
+      conversationId?: string;
+      preferredLanguage?: GenieLanguagePreferenceDto;
+    },
     onEvent: (event: GenieStreamEventDto) => void,
     signal?: AbortSignal,
   ) => streamGenieChatInternal(input, onEvent, signal),
@@ -767,4 +836,193 @@ export const genieApi = {
     apiRequest<{ deleted: true }>(`/genie/conversations/${encodeURIComponent(conversationId)}`, {
       method: 'DELETE',
     }),
+};
+
+export type { NotificationDto, NotificationTypeDto, UnreadNotificationsCountDto };
+
+export const notificationsApi = {
+  list: (params?: { page?: number; limit?: number; unreadOnly?: boolean }, signal?: AbortSignal) =>
+    apiRequest<PaginatedResponse<NotificationDto>>(
+      `/notifications${buildQuery({
+        page: params?.page,
+        limit: params?.limit,
+        unreadOnly: params?.unreadOnly ? 'true' : undefined,
+      })}`,
+      signal ? { signal } : {},
+    ),
+  getUnreadCount: (signal?: AbortSignal) =>
+    apiRequest<UnreadNotificationsCountDto>(
+      '/notifications/unread-count',
+      signal ? { signal } : {},
+    ),
+  markRead: (notificationId: string) =>
+    apiRequest<NotificationDto>(`/notifications/${encodeURIComponent(notificationId)}/read`, {
+      method: 'PATCH',
+    }),
+  markAllRead: () =>
+    apiRequest<{ updatedCount: number }>('/notifications/read-all', { method: 'POST' }),
+  delete: (notificationId: string) =>
+    apiRequest<{ deleted: true }>(`/notifications/${encodeURIComponent(notificationId)}`, {
+      method: 'DELETE',
+    }),
+};
+
+export type { FavoriteDishItemDto, FavoriteIdsDto, FavoriteRestaurantItemDto, FavoriteStatusDto };
+
+export const favoritesApi = {
+  getIds: (signal?: AbortSignal) =>
+    apiRequest<FavoriteIdsDto>('/favorites/ids', signal ? { signal } : {}),
+  listDishes: (params?: { page?: number; limit?: number }, signal?: AbortSignal) =>
+    apiRequest<PaginatedResponse<FavoriteDishItemDto>>(
+      `/favorites/dishes${buildQuery({ page: params?.page, limit: params?.limit })}`,
+      signal ? { signal } : {},
+    ),
+  addDish: (dishId: string) =>
+    apiRequest<FavoriteDishItemDto>(`/favorites/dishes/${encodeURIComponent(dishId)}`, {
+      method: 'POST',
+    }),
+  removeDish: (dishId: string) =>
+    apiRequest<{ removed: boolean; dishId: string }>(
+      `/favorites/dishes/${encodeURIComponent(dishId)}`,
+      { method: 'DELETE' },
+    ),
+  getDishStatus: (dishId: string, signal?: AbortSignal) =>
+    apiRequest<FavoriteStatusDto>(
+      `/favorites/dishes/${encodeURIComponent(dishId)}/status`,
+      signal ? { signal } : {},
+    ),
+  listRestaurants: (params?: { page?: number; limit?: number }, signal?: AbortSignal) =>
+    apiRequest<PaginatedResponse<FavoriteRestaurantItemDto>>(
+      `/favorites/restaurants${buildQuery({ page: params?.page, limit: params?.limit })}`,
+      signal ? { signal } : {},
+    ),
+  addRestaurant: (restaurantId: string) =>
+    apiRequest<FavoriteRestaurantItemDto>(
+      `/favorites/restaurants/${encodeURIComponent(restaurantId)}`,
+      { method: 'POST' },
+    ),
+  removeRestaurant: (restaurantId: string) =>
+    apiRequest<{ removed: boolean; restaurantId: string }>(
+      `/favorites/restaurants/${encodeURIComponent(restaurantId)}`,
+      { method: 'DELETE' },
+    ),
+  getRestaurantStatus: (restaurantId: string, signal?: AbortSignal) =>
+    apiRequest<FavoriteStatusDto>(
+      `/favorites/restaurants/${encodeURIComponent(restaurantId)}/status`,
+      signal ? { signal } : {},
+    ),
+};
+
+export const groupsApi = {
+  list: (signal?: AbortSignal) =>
+    apiRequest<GroupOrderSummaryDto[]>('/groups', signal ? { signal } : {}),
+  get: (groupId: string, signal?: AbortSignal) =>
+    apiRequest<GroupOrderDetailDto>(
+      `/groups/${encodeURIComponent(groupId)}`,
+      signal ? { signal } : {},
+    ),
+  create: (input: {
+    restaurantId: string;
+    title?: string;
+    maxParticipants?: number;
+    expiresInMinutes?: number;
+  }) => apiRequest<GroupOrderDetailDto>('/groups', { method: 'POST', body: input }),
+  join: (code: string) =>
+    apiRequest<GroupOrderDetailDto>('/groups/join', { method: 'POST', body: { code } }),
+  updateStatus: (groupId: string, status: 'OPEN' | 'LOCKED' | 'CANCELLED') =>
+    apiRequest<GroupOrderDetailDto>(`/groups/${encodeURIComponent(groupId)}/status`, {
+      method: 'PATCH',
+      body: { status },
+    }),
+  leave: (groupId: string) =>
+    apiRequest<{ left: true }>(`/groups/${encodeURIComponent(groupId)}/leave`, {
+      method: 'POST',
+    }),
+  removeMember: (groupId: string, memberUserId: string) =>
+    apiRequest<GroupOrderDetailDto>(
+      `/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberUserId)}`,
+      { method: 'DELETE' },
+    ),
+  addItem: (groupId: string, input: { dishId: string; quantity: number; notes?: string }) =>
+    apiRequest<GroupOrderDetailDto>(`/groups/${encodeURIComponent(groupId)}/items`, {
+      method: 'POST',
+      body: input,
+    }),
+  updateItem: (groupId: string, itemId: string, input: { quantity: number; notes?: string }) =>
+    apiRequest<GroupOrderDetailDto>(
+      `/groups/${encodeURIComponent(groupId)}/items/${encodeURIComponent(itemId)}`,
+      { method: 'PATCH', body: input },
+    ),
+  removeItem: (groupId: string, itemId: string) =>
+    apiRequest<GroupOrderDetailDto>(
+      `/groups/${encodeURIComponent(groupId)}/items/${encodeURIComponent(itemId)}`,
+      { method: 'DELETE' },
+    ),
+  previewCheckout: (
+    groupId: string,
+    input: { addressId: string; couponCode?: string; paymentMethod: 'COD' | 'ONLINE_PLACEHOLDER' },
+  ) =>
+    apiRequest<GroupCheckoutPreviewDto>(`/groups/${encodeURIComponent(groupId)}/checkout/preview`, {
+      method: 'POST',
+      body: input,
+    }),
+  confirmHighValue: (groupId: string, confirmationId: string) =>
+    apiRequest<{ confirmationId: string; highValueConfirmed: true; expiresAt: string }>(
+      `/groups/${encodeURIComponent(groupId)}/checkout/confirm`,
+      { method: 'POST', body: { confirmationId } },
+    ),
+  placeOrder: (
+    groupId: string,
+    input: {
+      confirmationId: string;
+      explicitConfirm: boolean;
+      highValueConfirmed?: boolean;
+      idempotencyKey?: string;
+      notes?: string;
+    },
+  ) =>
+    apiRequest<GroupPlaceOrderResultDto>(`/groups/${encodeURIComponent(groupId)}/checkout/place`, {
+      method: 'POST',
+      body: input,
+    }),
+};
+
+export const analyticsApi = {
+  getOverview: (params?: { preset?: AnalyticsRangePreset }, signal?: AbortSignal) =>
+    apiRequest<AnalyticsOverviewDto>(
+      `/analytics/overview${buildQuery({ preset: params?.preset })}`,
+      signal ? { signal } : {},
+    ),
+  getOrders: (params?: { preset?: AnalyticsRangePreset }, signal?: AbortSignal) =>
+    apiRequest<AnalyticsOrdersDto>(
+      `/analytics/orders${buildQuery({ preset: params?.preset })}`,
+      signal ? { signal } : {},
+    ),
+  getSpending: (params?: { preset?: AnalyticsRangePreset }, signal?: AbortSignal) =>
+    apiRequest<AnalyticsSpendingDto>(
+      `/analytics/spending${buildQuery({ preset: params?.preset })}`,
+      signal ? { signal } : {},
+    ),
+  getCuisines: (params?: { preset?: AnalyticsRangePreset }, signal?: AbortSignal) =>
+    apiRequest<AnalyticsCuisinesDto>(
+      `/analytics/cuisines${buildQuery({ preset: params?.preset })}`,
+      signal ? { signal } : {},
+    ),
+  getPreferences: (params?: { preset?: AnalyticsRangePreset }, signal?: AbortSignal) =>
+    apiRequest<AnalyticsPreferencesDto>(
+      `/analytics/preferences${buildQuery({ preset: params?.preset })}`,
+      signal ? { signal } : {},
+    ),
+  getInsights: (params?: { preset?: AnalyticsRangePreset }, signal?: AbortSignal) =>
+    apiRequest<AnalyticsInsightsDto>(
+      `/analytics/insights${buildQuery({ preset: params?.preset })}`,
+      signal ? { signal } : {},
+    ),
+  getPersonalizationProfile: (signal?: AbortSignal) =>
+    apiRequest<PersonalizationProfileDto>('/personalization/profile', signal ? { signal } : {}),
+  getPersonalizationExplanations: (signal?: AbortSignal) =>
+    apiRequest<PersonalizationExplanationsDto>(
+      '/personalization/explanations',
+      signal ? { signal } : {},
+    ),
 };

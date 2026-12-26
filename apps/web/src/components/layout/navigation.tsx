@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   Bell,
   Compass,
   Heart,
@@ -13,6 +14,7 @@ import {
   Sparkles,
   Store,
   User,
+  Users,
 } from 'lucide-react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { cn } from '../../lib/cn';
@@ -22,15 +24,19 @@ import { useCartStore } from '../../stores/cart-store';
 import { useUiStore } from '../../stores/ui-store';
 import { Drawer, Dropdown } from '../ui/overlays';
 import { Avatar, Badge } from '../ui/primitives';
+import { NotificationBell } from './NotificationBell';
 
 export const NAV_ITEMS = [
   { to: '/', label: 'Home', icon: Home, end: true },
   { to: '/discover', label: 'Discover', icon: Compass },
   { to: '/restaurants', label: 'Restaurants', icon: Store },
   { to: '/genie', label: 'AI Genie', icon: Sparkles, highlight: true },
+  { to: '/groups', label: 'Groups', icon: Users },
   { to: '/cart', label: 'Cart', icon: ShoppingBag, isCart: true },
   { to: '/favourites', label: 'Favourites', icon: Heart },
   { to: '/orders', label: 'My Orders', icon: PackageCheck },
+  { to: '/analytics', label: 'Analytics', icon: BarChart3 },
+  { to: '/notifications', label: 'Notifications', icon: Bell },
   { to: '/profile', label: 'Profile', icon: User },
   { to: '/settings', label: 'Settings', icon: Settings },
 ] as const;
@@ -82,7 +88,7 @@ export function AppSidebar() {
         </button>
       </div>
 
-      <nav className="flex flex-1 flex-col gap-1 p-3">
+      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-3">
         {NAV_ITEMS.map(({ to, label, icon: Icon, ...rest }) => {
           const isEnd = 'end' in rest && rest.end;
           const isHighlight = 'highlight' in rest && rest.highlight;
@@ -92,9 +98,11 @@ export function AppSidebar() {
               key={to}
               to={to}
               end={isEnd}
+              title={collapsed ? label : undefined}
+              aria-label={collapsed ? label : undefined}
               className={({ isActive }) =>
                 cn(
-                  'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
+                  'relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors',
                   isActive
                     ? 'bg-primary text-white shadow-sm'
                     : isHighlight
@@ -108,6 +116,10 @@ export function AppSidebar() {
               {!collapsed ? <span className="truncate">{label}</span> : null}
               {!collapsed && isCart && cartCount > 0 ? (
                 <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1.5 text-[10px] font-bold text-white tabular-nums">
+                  {cartCount}
+                </span>
+              ) : collapsed && isCart && cartCount > 0 ? (
+                <span className="absolute top-1 right-2 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold text-white tabular-nums">
                   {cartCount}
                 </span>
               ) : null}
@@ -211,14 +223,7 @@ export function TopNavbar() {
           ) : null}
         </Link>
 
-        <button
-          type="button"
-          aria-label="Notifications (placeholder)"
-          title="Notifications coming in a later stage"
-          className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl border border-border text-ink-muted hover:bg-surface-muted hover:text-ink"
-        >
-          <Bell className="h-4 w-4" aria-hidden="true" />
-        </button>
+        <NotificationBell />
 
         <Dropdown
           trigger={

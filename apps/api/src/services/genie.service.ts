@@ -2,8 +2,11 @@ import type { Prisma, PrismaClient } from '@twiggy/database';
 import {
   GenieAgent,
   type AiProvider,
+  type ContextualRecommendationResolver,
   type GenieAgentResponse,
+  type GenieAnalyticsResolver,
   type GenieConversationContext,
+  type GenieLanguagePreference,
   type GenieStreamEvent,
   type GenieToolExecutor,
 } from '@twiggy/ai-engine';
@@ -42,8 +45,10 @@ export class GenieService {
     private readonly prisma: PrismaClient,
     tools: GenieToolExecutor,
     provider: AiProvider,
+    contextualRecommender?: ContextualRecommendationResolver,
+    analyticsResolver?: GenieAnalyticsResolver,
   ) {
-    this.agent = new GenieAgent(tools, provider);
+    this.agent = new GenieAgent(tools, provider, contextualRecommender, analyticsResolver);
   }
 
   private extractContext(metadata: unknown): GenieConversationContext {
@@ -97,7 +102,11 @@ export class GenieService {
 
   async chat(
     userId: string,
-    input: { conversationId?: string; message: string },
+    input: {
+      conversationId?: string;
+      message: string;
+      preferredLanguage?: GenieLanguagePreference;
+    },
     onEvent?: (event: GenieStreamEvent) => void,
   ): Promise<GenieAgentResponse> {
     const conv = await this.ensureConversation(userId, input.conversationId, input.message);
@@ -116,6 +125,7 @@ export class GenieService {
       userId,
       message: input.message,
       context: conv.context,
+      ...(input.preferredLanguage ? { preferredLanguage: input.preferredLanguage } : {}),
       ...(onEvent ? { onEvent } : {}),
     });
 
@@ -129,6 +139,8 @@ export class GenieService {
           metadata: {
             requestId: response.requestId,
             intent: response.intent,
+            language: response.language,
+            languageSource: response.languageSource,
             toolCalls: response.observability.toolCalls,
             context: response.context,
             ...(response.structuredData ? { structuredData: response.structuredData } : {}),

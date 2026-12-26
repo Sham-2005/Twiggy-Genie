@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Clock,
+  CloudRain,
   Compass,
   Flame,
   Leaf,
@@ -15,6 +16,7 @@ import {
   ShoppingBag,
   Sparkles,
   Store,
+  Sun,
   User,
   UtensilsCrossed,
 } from 'lucide-react';
@@ -29,6 +31,7 @@ import {
   getOrderStatusBadgeVariant,
 } from '../lib/order-format';
 import { formatPaise, useCartMutations, useCartQuery } from '../lib/use-cart';
+import { useFavoriteIdsQuery, useFavoriteMutations } from '../lib/use-favorites';
 import { useUserProfileSummary } from '../lib/use-profile';
 import { useAuthStore } from '../stores/auth-store';
 import { useCartStore } from '../stores/cart-store';
@@ -118,6 +121,8 @@ export function HomePage() {
   const pushToast = useUiStore((s) => s.pushToast);
 
   const profileSummary = useUserProfileSummary();
+  const favoritesQuery = useFavoriteIdsQuery();
+  const { toggleDish, toggleRestaurant, isDishBusy, isRestaurantBusy } = useFavoriteMutations();
   const cartQuery = useCartQuery();
   const { addItem } = useCartMutations();
 
@@ -125,6 +130,10 @@ export function HomePage() {
   const [addingDishId, setAddingDishId] = useState<string | null>(null);
   const [feedbackByDishId, setFeedbackByDishId] = useState<Record<string, 'LIKE' | 'DISLIKE'>>({});
   const [feedbackDishId, setFeedbackDishId] = useState<string | null>(null);
+  // Optional browser geolocation strictly requested on user click (never automatic, never displayed as raw coords).
+  const [weatherCoords, setWeatherCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [geoStatus, setGeoStatus] = useState<string | null>(null);
+  const [geoLoading, setGeoLoading] = useState(false);
 
   const profile = profileSummary.profile;
   const preferredCity = profile?.preferredCity ?? undefined;
@@ -141,12 +150,44 @@ export function HomePage() {
     staleTime: 10 * 60_000,
   });
 
+  const coordsKey = weatherCoords
+    ? `${weatherCoords.lat.toFixed(1)},${weatherCoords.lng.toFixed(1)}`
+    : 'saved';
+
   const recsQuery = useQuery({
-    queryKey: ['recommendations', 'home', preferredCity ?? 'all'],
+    queryKey: ['recommendations', 'home', preferredCity ?? 'all', coordsKey],
     queryFn: ({ signal }) =>
-      recommendationsApi.getCombined({ city: preferredCity, limit: 8 }, signal),
-    staleTime: 2 * 60_000,
+      recommendationsApi.getCombined(
+        {
+          city: preferredCity,
+          ...(weatherCoords ? { lat: weatherCoords.lat, lng: weatherCoords.lng } : {}),
+          limit: 8,
+        },
+        signal,
+      ),
+    staleTime: 5 * 60_000,
   });
+
+  const handleRequestLocationWeather = () => {
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setGeoStatus('Location is not supported in this browser; using your saved address instead.');
+      return;
+    }
+    setGeoLoading(true);
+    setGeoStatus(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGeoLoading(false);
+        setWeatherCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setGeoStatus('Using approximate area for local weather picks.');
+      },
+      () => {
+        setGeoLoading(false);
+        setGeoStatus('Location permission skipped; showing picks using saved preferences.');
+      },
+      { timeout: 6000, maximumAge: 15 * 60_000, enableHighAccuracy: false },
+    );
+  };
 
   const quickQuery = useQuery({
     queryKey: ['recommendations', 'quick', preferredCity ?? 'all'],
@@ -322,7 +363,10 @@ export function HomePage() {
       </motion.section>
 
       {/* B. Quick Actions */}
-      <nav aria-label="Quick actions" className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <nav
+        aria-label="Quick actions"
+        className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"
+      >
         <Link
           to="/discover"
           className="flex items-center gap-2.5 rounded-2xl border border-border bg-surface p-3.5 text-sm font-medium text-ink shadow-[var(--shadow-card)] transition-colors hover:border-primary hover:bg-primary-light hover:text-primary"
@@ -570,60 +614,216 @@ export function HomePage() {
       </section>
 
       {/* D. Personalized Food Recommendations */}
-      <section className="space-y-4">
-        <SectionHeader
-          title="Recommended dishes for you"
-          subtitle={
-            recsQuery.data?.context.mealSlot
-              ? `Tailored for ${recsQuery.data.context.mealSlot} using your profile preferences.`
-              : 'Ranked using dietary compatibility, taste, ratings, and availability.'
+      {(() => {
+        const ctx = recsQuery.data?.context;
+        const mealTitle = (() => {
+          switch (ctx?.mealSlot) {
+            case 'breakfast':
+              return 'Recommended for breakfast';
+            case 'lunch':
+              return 'Recommended for lunch';
+            case 'snacks':
+              return 'Evening snack picks';
+            case 'dinner':
+              return 'Recommended for dinner';
+            case 'late_night':
+              return 'Late-night picks';
+            default:
+              return 'Recommended dishes for you';
           }
-          actionTo="/discover"
-          actionLabel="Explore more"
-          icon={<Sparkles className="h-5 w-5 text-primary" aria-hidden="true" />}
-        />
+        })();
+        const weatherDishes =
+          ctx?.weather && ctx.weather !== 'clear'
+            ? (recsQuery.data?.dishes.filter((r) =>
+                r.explanations.some((e) => e.toLowerCase().includes(ctx.weather ?? '')),
+              ) ?? [])
+            : [];
+        const seasonalDishes = ctx?.season
+          ? (recsQuery.data?.dishes.filter((r) =>
+              r.explanations.some((e) => e.toLowerCase().includes(`${ctx.season ?? ''} season`)),
+            ) ?? [])
+          : [];
 
-        {recsQuery.isLoading ? (
-          <CardGridSkeleton count={4} />
-        ) : recsQuery.isError ? (
-          <ErrorState
-            title="Unable to load recommendations"
-            message={
-              recsQuery.error instanceof Error ? recsQuery.error.message : 'Please try again.'
-            }
-            onRetry={() => {
-              void recsQuery.refetch();
-            }}
-          />
-        ) : (recsQuery.data?.dishes.length ?? 0) === 0 ? (
-          <EmptyState
-            title="No matching dishes right now"
-            description="Try adjusting your city or dietary filters on Discover to broaden your results."
-          />
-        ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {recsQuery.data?.dishes.slice(0, 4).map((rec) => (
-              <FoodCard
-                key={rec.dish.id}
-                dish={rec.dish}
-                matchScore={rec.score}
-                explanation={rec.explanations[0]}
-                cartQuantity={cartQtyByDishId.get(rec.dish.id)}
-                adding={addItem.isPending && addingDishId === rec.dish.id}
-                activeFeedback={feedbackByDishId[rec.dish.id]}
-                feedbackBusy={feedbackMutation.isPending && feedbackDishId === rec.dish.id}
-                onAdd={() => {
-                  handleAddDish(rec.dish);
-                }}
-                onFeedback={handleFeedback}
-                onOpen={(dishId) => {
-                  void navigate(`/dishes/${encodeURIComponent(dishId)}`);
-                }}
-              />
-            ))}
-          </div>
-        )}
-      </section>
+        return (
+          <>
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Sparkles className="h-5 w-5 text-primary" aria-hidden="true" />
+                    <h2 className="font-display text-xl font-bold tracking-tight text-ink sm:text-2xl">
+                      {mealTitle}
+                    </h2>
+                    {ctx?.season ? (
+                      <Badge variant="neutral">
+                        <Sun className="mr-1 h-3 w-3" aria-hidden="true" />
+                        {ctx.season.charAt(0).toUpperCase() + ctx.season.slice(1)} season
+                      </Badge>
+                    ) : null}
+                    {ctx?.weatherSummary && ctx.weatherSource !== 'none' ? (
+                      <Badge variant="lime">
+                        <CloudRain className="mr-1 h-3 w-3" aria-hidden="true" />
+                        {ctx.weatherSummary}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="text-xs text-ink-muted sm:text-sm">
+                    {ctx?.timezone
+                      ? `Ranked for ${ctx.mealSlot.replace('_', '-')} (${ctx.timezone}) using your dietary, allergy, and taste preferences.`
+                      : 'Ranked using dietary compatibility, taste, ratings, and availability.'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={geoLoading}
+                    onClick={handleRequestLocationWeather}
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3 text-xs font-medium text-ink transition-colors hover:border-primary hover:text-primary disabled:opacity-60"
+                  >
+                    <MapPin className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    {geoLoading ? 'Checking area…' : 'Use location for weather'}
+                  </button>
+                  <Link
+                    to="/discover"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline sm:text-sm"
+                  >
+                    Explore more
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
+              </div>
+
+              {geoStatus ? (
+                <p className="text-xs text-ink-subtle" role="status">
+                  {geoStatus}
+                </p>
+              ) : null}
+
+              {recsQuery.isLoading ? (
+                <CardGridSkeleton count={4} />
+              ) : recsQuery.isError ? (
+                <ErrorState
+                  title="Unable to load recommendations"
+                  message={
+                    recsQuery.error instanceof Error ? recsQuery.error.message : 'Please try again.'
+                  }
+                  onRetry={() => {
+                    void recsQuery.refetch();
+                  }}
+                />
+              ) : (recsQuery.data?.dishes.length ?? 0) === 0 ? (
+                <EmptyState
+                  title="No matching dishes right now"
+                  description="Try adjusting your city or dietary filters on Discover to broaden your results."
+                />
+              ) : (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  {recsQuery.data?.dishes.slice(0, 4).map((rec) => (
+                    <FoodCard
+                      key={rec.dish.id}
+                      dish={rec.dish}
+                      matchScore={rec.score}
+                      explanation={rec.explanations[0]}
+                      cartQuantity={cartQtyByDishId.get(rec.dish.id)}
+                      adding={addItem.isPending && addingDishId === rec.dish.id}
+                      activeFeedback={feedbackByDishId[rec.dish.id]}
+                      feedbackBusy={feedbackMutation.isPending && feedbackDishId === rec.dish.id}
+                      isFavorite={favoritesQuery.dishIdSet.has(rec.dish.id)}
+                      favoriteBusy={isDishBusy(rec.dish.id)}
+                      onToggleFavorite={toggleDish}
+                      onAdd={() => {
+                        handleAddDish(rec.dish);
+                      }}
+                      onFeedback={handleFeedback}
+                      onOpen={(dishId) => {
+                        void navigate(`/dishes/${encodeURIComponent(dishId)}`);
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Perfect for current weather (only shown when real weather context & matches exist) */}
+            {weatherDishes.length > 0 && ctx?.weather ? (
+              <section className="space-y-4">
+                <SectionHeader
+                  title="Perfect for the current weather"
+                  subtitle={
+                    ctx.weatherSummary
+                      ? `${ctx.weatherSummary} — strictly filtered by your saved dietary and allergy settings.`
+                      : 'Filtered by your saved dietary, allergy, and availability settings.'
+                  }
+                  actionTo="/discover"
+                  icon={<CloudRain className="h-5 w-5 text-primary" aria-hidden="true" />}
+                />
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  {weatherDishes.slice(0, 4).map((rec) => (
+                    <FoodCard
+                      key={`weather-${rec.dish.id}`}
+                      dish={rec.dish}
+                      matchScore={rec.score}
+                      explanation={
+                        rec.explanations.find((e) => e.toLowerCase().includes(ctx.weather ?? '')) ??
+                        rec.explanations[0]
+                      }
+                      cartQuantity={cartQtyByDishId.get(rec.dish.id)}
+                      adding={addItem.isPending && addingDishId === rec.dish.id}
+                      isFavorite={favoritesQuery.dishIdSet.has(rec.dish.id)}
+                      favoriteBusy={isDishBusy(rec.dish.id)}
+                      onToggleFavorite={toggleDish}
+                      onAdd={() => {
+                        handleAddDish(rec.dish);
+                      }}
+                      onOpen={(dishId) => {
+                        void navigate(`/dishes/${encodeURIComponent(dishId)}`);
+                      }}
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            {/* Seasonal picks (food-oriented only, shown only when matches exist) */}
+            {seasonalDishes.length > 0 && ctx?.season ? (
+              <section className="space-y-4">
+                <SectionHeader
+                  title="Seasonal picks"
+                  subtitle={`Available dishes suited for ${ctx.season} season in India — food preferences only, not medical advice.`}
+                  actionTo="/discover"
+                  icon={<Sun className="h-5 w-5 text-accent" aria-hidden="true" />}
+                />
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  {seasonalDishes.slice(0, 4).map((rec) => (
+                    <FoodCard
+                      key={`season-${rec.dish.id}`}
+                      dish={rec.dish}
+                      matchScore={rec.score}
+                      explanation={
+                        rec.explanations.find((e) =>
+                          e.toLowerCase().includes(`${ctx.season ?? ''} season`),
+                        ) ?? rec.explanations[0]
+                      }
+                      cartQuantity={cartQtyByDishId.get(rec.dish.id)}
+                      adding={addItem.isPending && addingDishId === rec.dish.id}
+                      isFavorite={favoritesQuery.dishIdSet.has(rec.dish.id)}
+                      favoriteBusy={isDishBusy(rec.dish.id)}
+                      onToggleFavorite={toggleDish}
+                      onAdd={() => {
+                        handleAddDish(rec.dish);
+                      }}
+                      onOpen={(dishId) => {
+                        void navigate(`/dishes/${encodeURIComponent(dishId)}`);
+                      }}
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : null}
+          </>
+        );
+      })()}
 
       {/* Recommended Restaurants */}
       <section className="space-y-4">
@@ -658,6 +858,9 @@ export function HomePage() {
                 restaurant={rec.restaurant}
                 matchScore={rec.score}
                 explanation={rec.explanations[0]}
+                isFavorite={favoritesQuery.restaurantIdSet.has(rec.restaurant.id)}
+                favoriteBusy={isRestaurantBusy(rec.restaurant.id)}
+                onToggleFavorite={toggleRestaurant}
                 onOpen={(id) => {
                   void navigate(`/restaurants/${encodeURIComponent(id)}`);
                 }}
@@ -700,6 +903,9 @@ export function HomePage() {
                 explanation={rec.explanations[0]}
                 cartQuantity={cartQtyByDishId.get(rec.dish.id)}
                 adding={addItem.isPending && addingDishId === rec.dish.id}
+                isFavorite={favoritesQuery.dishIdSet.has(rec.dish.id)}
+                favoriteBusy={isDishBusy(rec.dish.id)}
+                onToggleFavorite={toggleDish}
                 onAdd={() => {
                   handleAddDish(rec.dish);
                 }}
@@ -749,6 +955,9 @@ export function HomePage() {
                 adding={addItem.isPending && addingDishId === dish.id}
                 activeFeedback={feedbackByDishId[dish.id]}
                 feedbackBusy={feedbackMutation.isPending && feedbackDishId === dish.id}
+                isFavorite={favoritesQuery.dishIdSet.has(dish.id)}
+                favoriteBusy={isDishBusy(dish.id)}
+                onToggleFavorite={toggleDish}
                 onAdd={() => {
                   handleAddDish(dish);
                 }}

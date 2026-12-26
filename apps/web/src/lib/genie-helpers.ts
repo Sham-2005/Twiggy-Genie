@@ -28,6 +28,7 @@ const TOOL_LABELS = new Map<string, string>([
   ['get_profile', 'Loading saved preferences'],
   ['get_order_history', 'Loading order history'],
   ['get_recommendations', 'Finding personalized recommendations'],
+  ['get_analytics', 'Checking your personal food analytics'],
 ]);
 
 export function getGenieToolLabel(toolName: string): string {

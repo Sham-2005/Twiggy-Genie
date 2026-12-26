@@ -244,13 +244,21 @@ export function ProfilePage() {
             <p className="text-sm text-ink-muted">{user?.email}</p>
           </div>
         </div>
-        <Link
-          to="/onboarding"
-          className="inline-flex h-10 items-center gap-2 rounded-xl border border-border-strong bg-surface px-4 text-sm font-medium text-ink transition-colors hover:bg-surface-muted"
-        >
-          <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
-          Run guided setup
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/settings"
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-border-strong bg-surface px-4 text-sm font-medium text-ink transition-colors hover:bg-surface-muted"
+          >
+            Security & privacy
+          </Link>
+          <Link
+            to="/onboarding"
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-border-strong bg-surface px-4 text-sm font-medium text-ink transition-colors hover:bg-surface-muted"
+          >
+            <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
+            Run guided setup
+          </Link>
+        </div>
       </section>
 
       {sectionError ? <ErrorState title="Update failed" message={sectionError} /> : null}

@@ -20,6 +20,7 @@ import {
   generateConfirmationId,
 } from '../commerce/confirmation-security.js';
 import { evaluateCoupon } from '../commerce/coupons.js';
+import { computeSimulatedDelivery } from '../commerce/delivery-simulation.js';
 import { calculateDistanceKm, estimateDelivery } from '../commerce/geo.js';
 import { canCustomerCancelOrder, canTransitionOrderStatus } from '../commerce/order-lifecycle.js';
 import { StubPaymentProvider, type PaymentProvider } from '../commerce/payments.js';
@@ -33,8 +34,9 @@ import {
 } from '../commerce/pricing.js';
 import { HttpError } from '../middleware/error-handler.js';
 import type { RequestMeta } from '../repositories/contracts.js';
+import { createOrderLifecycleNotificationTx } from './notification.service.js';
 
-function evaluateSafetyWarnings(
+export function evaluateSafetyWarnings(
   items: {
     dishId: string;
     dishName: string;
@@ -92,7 +94,7 @@ function evaluateSafetyWarnings(
   return warnings;
 }
 
-const orderInclude = {
+export const orderInclude = {
   restaurant: {
     select: { id: true, name: true, city: true, cuisine: true },
   },
@@ -105,9 +107,9 @@ const orderInclude = {
   payment: true,
 } as const;
 
-type LoadedOrder = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
+export type LoadedOrder = Prisma.OrderGetPayload<{ include: typeof orderInclude }>;
 
-function mapOrderDto(order: LoadedOrder): OrderDto {
+export function mapOrderDto(order: LoadedOrder): OrderDto {
   return {
     id: order.id,
     orderNumber: order.orderNumber,
@@ -183,6 +185,7 @@ export class CheckoutOrderService {
     private readonly prisma: PrismaClient,
     private readonly pricingConfig: PricingConfig,
     paymentProvider?: PaymentProvider,
+    private readonly onOrderChanged?: (userId: string) => void,
   ) {
     this.paymentProvider = paymentProvider ?? new StubPaymentProvider();
   }
@@ -940,11 +943,20 @@ export class CheckoutOrderService {
             },
           });
 
+          await createOrderLifecycleNotificationTx(tx, {
+            userId,
+            orderId: createdOrder.id,
+            orderNumber: createdOrder.orderNumber,
+            toStatus: 'PLACED',
+            restaurantName: createdOrder.restaurant.name,
+          });
+
           return createdOrder;
         },
         { timeout: 30_000, maxWait: 10_000 },
       );
 
+      this.onOrderChanged?.(userId);
       return { order: mapOrderDto(order), idempotentReplay: false };
     } catch (error) {
       if (staleRef.id) {
@@ -1019,11 +1031,34 @@ export class CheckoutOrderService {
   async trackOrder(userId: string, orderId: string): Promise<OrderTrackingDto> {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, userId },
-      include: orderInclude,
+      include: {
+        ...orderInclude,
+        restaurant: {
+          select: { id: true, name: true, city: true, cuisine: true, lat: true, lng: true },
+        },
+      },
     });
     if (!order) {
       throw new HttpError(HTTP_STATUS.NOT_FOUND, 'ORDER_NOT_FOUND', 'Order not found.');
     }
+
+    const timeline = order.statusHistory.map((h) => ({
+      fromStatus: h.fromStatus,
+      toStatus: h.toStatus,
+      reason: h.reason,
+      createdAt: h.createdAt.toISOString(),
+    }));
+
+    const deliverySimulation = computeSimulatedDelivery({
+      orderId: order.id,
+      status: order.status,
+      restaurantLat: order.restaurant.lat,
+      restaurantLng: order.restaurant.lng,
+      deliveryAddressSnapshot: order.deliveryAddressSnapshot,
+      estimatedPrepMinutes: order.estimatedPrepMinutes,
+      estimatedDeliveryMinutes: order.estimatedDeliveryMinutes,
+      statusHistory: timeline,
+    });
 
     return {
       orderId: order.id,
@@ -1033,20 +1068,21 @@ export class CheckoutOrderService {
       trackingDisclaimer:
         'Delivery progress and ETA are simulated from order status transitions and distance estimates; no live GPS tracking is used.',
       estimatedDeliveryMinutes: order.estimatedDeliveryMinutes,
-      restaurant: order.restaurant,
+      restaurant: {
+        id: order.restaurant.id,
+        name: order.restaurant.name,
+        city: order.restaurant.city,
+        cuisine: order.restaurant.cuisine,
+      },
       items: order.items.map((i) => ({
         dishId: i.dishId,
         dishName: i.dishNameSnapshot,
         quantity: i.quantity,
       })),
-      timeline: order.statusHistory.map((h) => ({
-        fromStatus: h.fromStatus,
-        toStatus: h.toStatus,
-        reason: h.reason,
-        createdAt: h.createdAt.toISOString(),
-      })),
+      timeline,
       paymentStatus: order.paymentStatus,
       canCancel: canCustomerCancelOrder(order.status),
+      deliverySimulation,
     };
   }
 
@@ -1118,9 +1154,18 @@ export class CheckoutOrderService {
         },
       });
 
+      await createOrderLifecycleNotificationTx(tx, {
+        userId,
+        orderId: row.id,
+        orderNumber: row.orderNumber,
+        toStatus: 'CANCELLED',
+        restaurantName: row.restaurant.name,
+      });
+
       return row;
     });
 
+    this.onOrderChanged?.(userId);
     return mapOrderDto(updated);
   }
 
@@ -1192,6 +1237,14 @@ export class CheckoutOrderService {
           userAgent: meta.userAgent ?? null,
           metadata: { fromStatus: order.status, toStatus, reason: reason ?? null },
         },
+      });
+
+      await createOrderLifecycleNotificationTx(tx, {
+        userId: row.userId,
+        orderId: row.id,
+        orderNumber: row.orderNumber,
+        toStatus,
+        restaurantName: row.restaurant.name,
       });
 
       return row;

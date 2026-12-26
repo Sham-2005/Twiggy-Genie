@@ -195,6 +195,29 @@ export interface OrderDto {
   updatedAt: string;
 }
 
+export type SimulatedMovementState = 'AT_RESTAURANT' | 'IN_TRANSIT' | 'DELIVERED' | 'CANCELLED';
+
+export interface GeoPointDto {
+  lat: number;
+  lng: number;
+}
+
+export interface SimulatedDeliveryDto {
+  isSimulated: true;
+  movementState: SimulatedMovementState;
+  progressPercent: number; // 0..100, deterministic from server OUT_FOR_DELIVERY timestamp
+  remainingMinutes: number | null;
+  hasCoordinates: boolean;
+  destinationApproximated: boolean;
+  restaurantLocation: GeoPointDto | null;
+  destinationLocation: GeoPointDto | null;
+  riderLocation: GeoPointDto | null;
+  routeWaypoints: GeoPointDto[];
+  startedAt: string | null;
+  checkedAt: string;
+  disclaimer: string;
+}
+
 export interface OrderTrackingDto {
   orderId: string;
   orderNumber: string;
@@ -212,4 +235,5 @@ export interface OrderTrackingDto {
   timeline: OrderStatusHistoryDto[];
   paymentStatus: PaymentStatusDto;
   canCancel: boolean;
+  deliverySimulation?: SimulatedDeliveryDto;
 }

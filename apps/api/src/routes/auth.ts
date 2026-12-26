@@ -39,10 +39,30 @@ const refreshSchema = z
   })
   .strict();
 
+const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required.').max(128),
+    newPassword: z
+      .string()
+      .min(8, 'New password must be at least 8 characters long.')
+      .max(128, 'New password must not exceed 128 characters.'),
+  })
+  .strict();
+
+const deleteAccountSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required.').max(128),
+    confirmation: z.literal('DELETE', {
+      errorMap: () => ({ message: 'Type DELETE to confirm account deletion.' }),
+    }),
+  })
+  .strict();
+
 export function createAuthRouter(
   authService: AuthService,
   requireAuth: RequestHandler,
   isProduction: boolean,
+  onAccountDeleted?: (userId: string) => void,
 ): Router {
   const router = Router();
 
@@ -135,6 +155,72 @@ export function createAuthRouter(
       const payload: ApiResponse<AuthUserSummary> = {
         success: true,
         data: user,
+        timestamp: new Date().toISOString(),
+      };
+      res.status(HTTP_STATUS.OK).json(payload);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/change-password', requireAuth, async (req, res, next) => {
+    try {
+      if (!req.auth) {
+        throw new HttpError(HTTP_STATUS.UNAUTHORIZED, 'UNAUTHORIZED', 'Authentication required.');
+      }
+      const body = changePasswordSchema.parse(req.body);
+      const result = await authService.changePassword(
+        req.auth.userId,
+        body,
+        extractRequestMeta(req),
+      );
+      clearRefreshTokenCookie(res, isProduction);
+      const payload: ApiResponse<typeof result> = {
+        success: true,
+        data: result,
+        timestamp: new Date().toISOString(),
+      };
+      res.status(HTTP_STATUS.OK).json(payload);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/logout-all', requireAuth, async (req, res, next) => {
+    try {
+      if (!req.auth) {
+        throw new HttpError(HTTP_STATUS.UNAUTHORIZED, 'UNAUTHORIZED', 'Authentication required.');
+      }
+      const result = await authService.logoutAll(req.auth.userId, extractRequestMeta(req));
+      clearRefreshTokenCookie(res, isProduction);
+      const payload: ApiResponse<typeof result> = {
+        success: true,
+        data: result,
+        timestamp: new Date().toISOString(),
+      };
+      res.status(HTTP_STATUS.OK).json(payload);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/delete-account', requireAuth, async (req, res, next) => {
+    try {
+      if (!req.auth) {
+        throw new HttpError(HTTP_STATUS.UNAUTHORIZED, 'UNAUTHORIZED', 'Authentication required.');
+      }
+      const body = deleteAccountSchema.parse(req.body);
+      const userId = req.auth.userId;
+      const result = await authService.deleteAccount(
+        userId,
+        { currentPassword: body.currentPassword },
+        extractRequestMeta(req),
+      );
+      onAccountDeleted?.(userId);
+      clearRefreshTokenCookie(res, isProduction);
+      const payload: ApiResponse<typeof result> = {
+        success: true,
+        data: result,
         timestamp: new Date().toISOString(),
       };
       res.status(HTTP_STATUS.OK).json(payload);

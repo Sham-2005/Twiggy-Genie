@@ -3,6 +3,11 @@
  */
 
 import type { DishDto, RestaurantSummaryDto, Result } from '@twiggy/shared';
+import type {
+  GenieLanguage,
+  GenieLanguagePreference,
+  LanguageDetectionSource,
+} from './language.js';
 
 export type AiProviderName = 'gemini' | 'groq' | 'none';
 
@@ -76,6 +81,7 @@ export type GenieIntent =
   | 'CONFIRM_ORDER'
   | 'TRACK_ORDER'
   | 'CANCEL_ORDER'
+  | 'ANALYTICS_QUERY'
   | 'GENERAL_QUESTION'
   | 'CLARIFICATION_REQUIRED';
 
@@ -95,6 +101,15 @@ export interface GenieEntities {
   allergens?: string[];
   spiceLevel?: number;
   maxDeliveryMinutes?: number;
+  mealSlot?: 'breakfast' | 'lunch' | 'snacks' | 'dinner' | 'late_night';
+  weather?: 'hot' | 'rainy' | 'cold';
+  quickDelivery?: boolean;
+  analyticsTopic?:
+    | 'top_cuisine'
+    | 'monthly_spend'
+    | 'frequent_dishes'
+    | 'favorite_restaurants'
+    | 'food_preferences';
   orderId?: string;
   addressId?: string;
   confirmationId?: string;
@@ -112,6 +127,9 @@ export interface IntentClassification {
   readonly clarificationQuestion?: string;
   readonly promptInjectionDetected: boolean;
   readonly promptInjectionReason?: string;
+  readonly language: GenieLanguage;
+  readonly languageSource: LanguageDetectionSource;
+  readonly isLanguageSwitch?: boolean;
 }
 
 export interface GeniePendingAction {
@@ -131,6 +149,7 @@ export interface GenieConversationContext {
   readonly lastDishIds?: readonly string[];
   readonly lastOrderId?: string;
   readonly pendingAction?: GeniePendingAction;
+  readonly preferredLanguage?: GenieLanguage;
 }
 
 export interface GenieToolEvent {
@@ -147,6 +166,7 @@ export interface GenieObservability {
   readonly provider: AiProviderName;
   readonly model: string;
   readonly intent: GenieIntent;
+  readonly language: GenieLanguage;
   readonly toolCalls: readonly string[];
   readonly totalLatencyMs: number;
   readonly usage: AiUsageMetrics;
@@ -185,6 +205,8 @@ export interface GenieAgentResponse {
   readonly conversationId: string;
   readonly requestId: string;
   readonly intent: GenieIntent;
+  readonly language: GenieLanguage;
+  readonly languageSource: LanguageDetectionSource;
   readonly entities: GenieEntities;
   readonly reply: string;
   readonly requiresClarification: boolean;
@@ -195,6 +217,8 @@ export interface GenieAgentResponse {
   readonly untrustedDataNotice?: string;
   readonly structuredData?: GenieStructuredData;
 }
+
+export type { GenieLanguage, GenieLanguagePreference, LanguageDetectionSource };
 
 export type GenieStreamEvent =
   | {
@@ -207,6 +231,7 @@ export type GenieStreamEvent =
       intent: GenieIntent;
       entities: GenieEntities;
       source: 'rules' | 'llm' | 'hybrid';
+      language: GenieLanguage;
     }
   | {
       type: 'tool_start';

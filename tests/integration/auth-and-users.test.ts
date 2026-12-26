@@ -142,6 +142,22 @@ function createInMemoryRepositories(): {
         if (u) u.lastLoginAt = at;
         return Promise.resolve();
       },
+      updatePasswordHash: (userId, passwordHash) => {
+        const u = usersById.get(userId);
+        if (u) u.passwordHash = passwordHash;
+        return Promise.resolve();
+      },
+      anonymizeAndDeactivateUser: (userId, input) => {
+        const u = usersById.get(userId);
+        if (u) {
+          usersByEmail.delete(u.email);
+          u.isActive = false;
+          u.email = input.anonymizedEmail;
+          u.passwordHash = input.scrambledPasswordHash;
+          usersByEmail.set(u.email, u);
+        }
+        return Promise.resolve();
+      },
       createRefreshToken: (input) => {
         const rec: StoredRefreshToken = {
           id: crypto.randomUUID(),

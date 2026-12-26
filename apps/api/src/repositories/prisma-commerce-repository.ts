@@ -38,7 +38,7 @@ function buildPagination(page: number, limit: number, total: number): Pagination
   };
 }
 
-function mapHour(h: {
+export function mapHour(h: {
   dayOfWeek: number;
   openTime: string;
   closeTime: string;
@@ -69,7 +69,7 @@ function parseHoursRaw(raw: string): RestaurantHourDto[] {
   }));
 }
 
-const dishSelect = {
+export const dishSelect = {
   id: true,
   restaurantId: true,
   categoryId: true,
@@ -116,7 +116,7 @@ const dishSelect = {
 
 type SelectedDish = Prisma.DishGetPayload<{ select: typeof dishSelect }>;
 
-function mapDish(row: SelectedDish, now: Date): DishDto {
+export function mapDish(row: SelectedDish, now: Date): DishDto {
   const availability = evaluateRestaurantAvailability(
     row.restaurantId,
     row.restaurant.isOpen,

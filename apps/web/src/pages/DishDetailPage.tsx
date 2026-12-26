@@ -29,6 +29,7 @@ import {
   type RecommendationFeedbackActionDto,
 } from '../lib/api-client';
 import { useCartMutations, useCartQuery } from '../lib/use-cart';
+import { useFavoriteIdsQuery, useFavoriteMutations } from '../lib/use-favorites';
 import { useUiStore } from '../stores/ui-store';
 
 export function DishDetailPage() {
@@ -37,6 +38,8 @@ export function DishDetailPage() {
   const pushToast = useUiStore((s) => s.pushToast);
   const cartQuery = useCartQuery();
   const { addItem } = useCartMutations();
+  const favoritesQuery = useFavoriteIdsQuery();
+  const { toggleDish, isDishBusy } = useFavoriteMutations();
   const [quantity, setQuantity] = useState(1);
   const [notes, setNotes] = useState('');
   const [lastFeedback, setLastFeedback] = useState<RecommendationFeedbackActionDto | null>(null);
@@ -338,22 +341,32 @@ export function DishDetailPage() {
               </Button>
               <Button
                 size="sm"
-                variant={lastFeedback === 'FAVOURITE' ? 'secondary' : 'outline'}
-                disabled={feedbackMutation.isPending}
-                leftIcon={<Heart className="h-3.5 w-3.5" aria-hidden="true" />}
+                variant={favoritesQuery.dishIdSet.has(dish.id) ? 'secondary' : 'outline'}
+                aria-pressed={favoritesQuery.dishIdSet.has(dish.id)}
+                disabled={isDishBusy(dish.id)}
+                leftIcon={
+                  <Heart
+                    className={`h-3.5 w-3.5 ${favoritesQuery.dishIdSet.has(dish.id) ? 'fill-current' : ''}`}
+                    aria-hidden="true"
+                  />
+                }
                 onClick={() => {
-                  feedbackMutation.mutate('FAVOURITE');
+                  if (!favoritesQuery.dishIdSet.has(dish.id)) {
+                    toggleDish(dish.id, false);
+                  }
                 }}
               >
                 Favourite
               </Button>
               <Button
                 size="sm"
-                variant={lastFeedback === 'UNFAVOURITE' ? 'ghost' : 'outline'}
-                disabled={feedbackMutation.isPending}
+                variant={!favoritesQuery.dishIdSet.has(dish.id) ? 'ghost' : 'outline'}
+                disabled={isDishBusy(dish.id) || !favoritesQuery.dishIdSet.has(dish.id)}
                 leftIcon={<HeartOff className="h-3.5 w-3.5" aria-hidden="true" />}
                 onClick={() => {
-                  feedbackMutation.mutate('UNFAVOURITE');
+                  if (favoritesQuery.dishIdSet.has(dish.id)) {
+                    toggleDish(dish.id, true);
+                  }
                 }}
               >
                 Unfavourite

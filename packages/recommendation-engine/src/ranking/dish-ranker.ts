@@ -113,8 +113,10 @@ export function rankDishes(input: {
       cuisine: dish.restaurantCuisine,
       prepMinutes: dish.prepMinutes,
       mealSlot,
+      season: input.context.season,
       weather: input.context.weather,
       quickDelivery: input.context.quickDelivery,
+      isRestaurantOpen: restaurant?.isCurrentlyOpen,
     });
 
     const feedbackAdjustment =

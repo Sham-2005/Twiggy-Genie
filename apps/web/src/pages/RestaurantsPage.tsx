@@ -14,6 +14,7 @@ import {
 import { SearchBar } from '../components/ui/search-bar';
 import { commerceApi } from '../lib/api-client';
 import { useDebouncedValue } from '../lib/use-debounce';
+import { useFavoriteIdsQuery, useFavoriteMutations } from '../lib/use-favorites';
 import { useUserProfileSummary } from '../lib/use-profile';
 import { useUiStore } from '../stores/ui-store';
 
@@ -23,6 +24,8 @@ export function RestaurantsPage() {
   const navigate = useNavigate();
   const pushToast = useUiStore((s) => s.pushToast);
   const { defaultCoords, defaultAddress } = useUserProfileSummary();
+  const favoritesQuery = useFavoriteIdsQuery();
+  const { toggleRestaurant, isRestaurantBusy } = useFavoriteMutations();
 
   const [queryInput, setQueryInput] = useState('');
   const [city, setCity] = useState('');
@@ -190,7 +193,7 @@ export function RestaurantsPage() {
           </Button>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
           <Input
             label="City"
             placeholder="All cities"
@@ -328,6 +331,9 @@ export function RestaurantsPage() {
               <RestaurantCard
                 key={restaurant.id}
                 restaurant={restaurant}
+                isFavorite={favoritesQuery.restaurantIdSet.has(restaurant.id)}
+                favoriteBusy={isRestaurantBusy(restaurant.id)}
+                onToggleFavorite={toggleRestaurant}
                 onOpen={(id) => {
                   void navigate(`/restaurants/${encodeURIComponent(id)}`);
                 }}

@@ -12,6 +12,7 @@ import {
   Truck,
   XCircle,
 } from 'lucide-react';
+import { DeliveryMap } from '../components/domain/DeliveryMap';
 import { OrderProgressTracker } from '../components/domain/OrderProgressTracker';
 import {
   TERMINAL_ORDER_STATUSES,
@@ -249,6 +250,14 @@ export function OrderDetailPage() {
           </p>
         ) : null}
       </section>
+
+      {tracking?.deliverySimulation ? (
+        <DeliveryMap
+          simulation={tracking.deliverySimulation}
+          restaurantName={order.restaurant.name}
+          {...(addr?.city ? { destinationCity: addr.city } : {})}
+        />
+      ) : null}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">

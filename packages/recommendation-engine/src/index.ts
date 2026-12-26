@@ -9,4 +9,5 @@ export * from './scoring/explanation.js';
 export * from './ranking/dish-ranker.js';
 export * from './ranking/restaurant-ranker.js';
 export * from './cache.js';
+export * from './weather.js';
 export * from './service.js';

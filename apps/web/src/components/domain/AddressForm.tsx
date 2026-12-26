@@ -10,6 +10,7 @@ export interface AddressFormProps {
   secondaryAction?: React.ReactNode;
   defaultIsDefault?: boolean;
   defaultCity?: string | undefined;
+  initialValues?: Partial<AddressFormValues> | undefined;
 }
 
 export function AddressForm({
@@ -18,6 +19,7 @@ export function AddressForm({
   secondaryAction,
   defaultIsDefault = true,
   defaultCity,
+  initialValues,
 }: AddressFormProps) {
   const {
     register,
@@ -26,17 +28,17 @@ export function AddressForm({
   } = useForm<AddressFormValues>({
     resolver: zodResolver(addressFormSchema),
     defaultValues: {
-      label: 'Home',
-      line1: '',
-      line2: '',
-      landmark: '',
-      city: defaultCity ?? '',
-      state: '',
-      postalCode: '',
-      country: 'IN',
-      lat: '',
-      lng: '',
-      isDefault: defaultIsDefault,
+      label: initialValues?.label ?? 'Home',
+      line1: initialValues?.line1 ?? '',
+      line2: initialValues?.line2 ?? '',
+      landmark: initialValues?.landmark ?? '',
+      city: initialValues?.city ?? defaultCity ?? '',
+      state: initialValues?.state ?? '',
+      postalCode: initialValues?.postalCode ?? '',
+      country: initialValues?.country ?? 'IN',
+      lat: initialValues?.lat ?? '',
+      lng: initialValues?.lng ?? '',
+      isDefault: initialValues?.isDefault ?? defaultIsDefault,
     },
   });
 

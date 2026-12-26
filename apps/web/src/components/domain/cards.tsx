@@ -1,4 +1,4 @@
-import { MapPin, Plus, Store, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { Heart, MapPin, Plus, Store, ThumbsDown, ThumbsUp } from 'lucide-react';
 import type { DishDto, RestaurantSummaryDto } from '@twiggy/shared';
 import { cn } from '../../lib/cn';
 import { Badge, Button, SafeImage } from '../ui/primitives';
@@ -18,8 +18,11 @@ export function FoodCard({
   adding = false,
   activeFeedback,
   feedbackBusy = false,
+  isFavorite = false,
+  favoriteBusy = false,
   onAdd,
   onFeedback,
+  onToggleFavorite,
   onOpen,
 }: {
   dish: DishDto;
@@ -29,20 +32,23 @@ export function FoodCard({
   adding?: boolean | undefined;
   activeFeedback?: 'LIKE' | 'DISLIKE' | undefined;
   feedbackBusy?: boolean | undefined;
+  isFavorite?: boolean | undefined;
+  favoriteBusy?: boolean | undefined;
   onAdd?: (dishId: string) => void;
   onFeedback?: (dishId: string, action: 'LIKE' | 'DISLIKE') => void;
+  onToggleFavorite?: (dishId: string, currentlyFavorite: boolean) => void;
   onOpen?: (dishId: string) => void;
 }) {
   return (
     <article className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-surface p-3.5 shadow-[var(--shadow-card)] transition-shadow hover:shadow-[var(--shadow-card-hover)]">
-      <button
-        type="button"
-        onClick={() => {
-          onOpen?.(dish.id);
-        }}
-        className="w-full cursor-pointer text-left"
-      >
-        <div className="relative">
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => {
+            onOpen?.(dish.id);
+          }}
+          className="w-full cursor-pointer text-left"
+        >
           <SafeImage src={dish.imageUrl} alt={dish.name} aspectRatio="aspect-[16/10]" />
           {!dish.isAvailable || !dish.isOrderable ? (
             <span className="absolute top-2 left-2 rounded-lg bg-ink/85 px-2 py-0.5 text-[10px] font-semibold text-white">
@@ -53,8 +59,30 @@ export function FoodCard({
               {Math.round(matchScore)}% match
             </span>
           ) : null}
-        </div>
-      </button>
+        </button>
+
+        {onToggleFavorite ? (
+          <button
+            type="button"
+            aria-label={
+              isFavorite ? `Remove ${dish.name} from favorites` : `Save ${dish.name} to favorites`
+            }
+            aria-pressed={isFavorite}
+            disabled={favoriteBusy}
+            onClick={() => {
+              onToggleFavorite(dish.id, isFavorite);
+            }}
+            className={cn(
+              'absolute top-2 right-2 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+              isFavorite
+                ? 'border-accent bg-surface text-accent'
+                : 'border-border bg-surface/95 text-ink-muted hover:text-accent',
+            )}
+          >
+            <Heart className={cn('h-4 w-4', isFavorite && 'fill-current')} aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
 
       <div className="mt-3 flex flex-1 flex-col">
         <div className="flex items-start justify-between gap-2">
@@ -174,17 +202,47 @@ export function RestaurantCard({
   restaurant,
   explanation,
   matchScore,
+  isFavorite = false,
+  favoriteBusy = false,
+  onToggleFavorite,
   onOpen,
 }: {
   restaurant: RestaurantSummaryDto;
   explanation?: string | undefined;
   matchScore?: number | undefined;
+  isFavorite?: boolean | undefined;
+  favoriteBusy?: boolean | undefined;
+  onToggleFavorite?: (restaurantId: string, currentlyFavorite: boolean) => void;
   onOpen?: (restaurantId: string) => void;
 }) {
   const priceLabel = '₹'.repeat(Math.max(1, Math.min(4, restaurant.priceBand)));
 
   return (
-    <article className="group flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-[var(--shadow-card)] transition-shadow hover:shadow-[var(--shadow-card-hover)]">
+    <article className="group relative flex flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-[var(--shadow-card)] transition-shadow hover:shadow-[var(--shadow-card-hover)]">
+      {onToggleFavorite ? (
+        <button
+          type="button"
+          aria-label={
+            isFavorite
+              ? `Remove ${restaurant.name} from favorites`
+              : `Save ${restaurant.name} to favorites`
+          }
+          aria-pressed={isFavorite}
+          disabled={favoriteBusy}
+          onClick={() => {
+            onToggleFavorite(restaurant.id, isFavorite);
+          }}
+          className={cn(
+            'absolute top-2.5 right-2.5 z-10 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+            isFavorite
+              ? 'border-accent bg-surface text-accent'
+              : 'border-white/30 bg-surface/90 text-ink-muted hover:text-accent',
+          )}
+        >
+          <Heart className={cn('h-4 w-4', isFavorite && 'fill-current')} aria-hidden="true" />
+        </button>
+      ) : null}
+
       <button
         type="button"
         onClick={() => {
@@ -192,7 +250,12 @@ export function RestaurantCard({
         }}
         className="flex h-full cursor-pointer flex-col text-left"
       >
-        <div className="flex h-24 items-end justify-between bg-primary/95 px-4 pb-3 text-white">
+        <div
+          className={cn(
+            'flex h-24 items-end justify-between bg-primary/95 px-4 pb-3 text-white',
+            onToggleFavorite && 'pr-12',
+          )}
+        >
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 text-secondary">
               <Store className="h-4 w-4" aria-hidden="true" />

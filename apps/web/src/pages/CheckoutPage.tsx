@@ -651,7 +651,7 @@ export function CheckoutPage() {
       {previewError ? <ErrorState title="Unable to create preview" message={previewError} /> : null}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
+        <div className="min-w-0 space-y-6 lg:col-span-2">
           {/* Section A: Cart Summary */}
           <section className="rounded-3xl border border-border bg-surface p-6 shadow-[var(--shadow-card)]">
             <div className="flex flex-wrap items-center justify-between gap-2">

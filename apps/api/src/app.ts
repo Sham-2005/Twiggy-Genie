@@ -6,9 +6,16 @@ import helmet from 'helmet';
 import { API_BASE_PATH } from '@twiggy/shared';
 import type { PricingConfig } from './commerce/pricing.js';
 import { assertAuthEnvConfigured, type AppEnv } from './config/env.js';
-import { createRequireAuth } from './middleware/auth.js';
-import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
-import { createApiRateLimiter, createAuthRateLimiter } from './middleware/rate-limit.js';
+import { createRequireAuth, requireRole } from './middleware/auth.js';
+import { createErrorHandler, notFoundHandler } from './middleware/error-handler.js';
+import {
+  createApiRateLimiter,
+  createAuthRateLimiter,
+  createStrictActionRateLimiter,
+} from './middleware/rate-limit.js';
+import { requestContextMiddleware } from './middleware/request-context.js';
+import { StructuredLogger } from './observability/logger.js';
+import { ApiMetricsRegistry, createRequestMetricsMiddleware } from './observability/metrics.js';
 import type {
   AdminCommerceRepository,
   CommerceRepository,
@@ -18,12 +25,16 @@ import { createMcpServiceAdapter } from './mcp/adapter.js';
 import { createMcpRouter } from './mcp/router.js';
 import { createAdminCommerceRouter } from './routes/admin-commerce.js';
 import { createAdminRouter } from './routes/admin.js';
+import { createAnalyticsRouter, createPersonalizationRouter } from './routes/analytics.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createCartRouter } from './routes/cart.js';
 import { createCategoriesRouter } from './routes/categories.js';
 import { createDishesRouter } from './routes/dishes.js';
+import { createFavoritesRouter } from './routes/favorites.js';
 import { createGenieRouter } from './routes/genie.js';
-import { createHealthRouter } from './routes/health.js';
+import { createGroupOrdersRouter } from './routes/groups.js';
+import { createHealthRouter, createMetricsRouter } from './routes/health.js';
+import { createNotificationsRouter } from './routes/notifications.js';
 import {
   createAdminOrdersRouter,
   createCheckoutRouter,
@@ -36,25 +47,37 @@ import { createSearchRouter } from './routes/search.js';
 import { createUsersRouter } from './routes/users.js';
 import type { JwtConfig } from './security/jwt.js';
 import { AdminCommerceService } from './services/admin-commerce.service.js';
+import type { AnalyticsService } from './services/analytics.service.js';
 import { AuthService } from './services/auth.service.js';
 import type { CartService } from './services/cart.service.js';
 import type { CheckoutOrderService } from './services/checkout-order.service.js';
 import { CommerceService } from './services/commerce.service.js';
+import type { FavoritesService } from './services/favorites.service.js';
 import type { GenieService } from './services/genie.service.js';
+import type { GroupOrderService } from './services/group-order.service.js';
+import type { NotificationService } from './services/notification.service.js';
 import type { RecommendationService } from './services/recommendation.service.js';
 import { UserService } from './services/user.service.js';
 
 export interface AppDependencies {
   repositories?: ApiRepositories;
+  analyticsService?: AnalyticsService;
   commerceRepository?: CommerceRepository;
   adminCommerceRepository?: AdminCommerceRepository;
   cartService?: CartService;
   checkoutOrderService?: CheckoutOrderService;
+  favoritesService?: FavoritesService;
   genieService?: GenieService;
+  groupOrderService?: GroupOrderService;
+  notificationService?: NotificationService;
   recommendationService?: RecommendationService;
   jwtConfig?: JwtConfig;
   apiRateLimiter?: RateLimitRequestHandler;
   authRateLimiter?: RateLimitRequestHandler;
+  logger?: StructuredLogger;
+  metrics?: ApiMetricsRegistry;
+  checkDatabaseReady?: () => Promise<void>;
+  onRegisterMcpCleanup?: (cleanup: () => Promise<void>) => void;
 }
 
 export function buildAiProvider(env: AppEnv): AiProvider {
@@ -115,11 +138,35 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     }),
   );
 
+  const logger =
+    deps.logger ??
+    new StructuredLogger({
+      service: 'api',
+      environment: env.NODE_ENV,
+      level: env.LOG_LEVEL,
+      pretty: env.NODE_ENV === 'development',
+    });
+  const metrics = deps.metrics ?? new ApiMetricsRegistry(env.SLOW_REQUEST_THRESHOLD_MS);
+
+  app.use(requestContextMiddleware);
+  app.use(createRequestMetricsMiddleware(metrics, logger, env.SLOW_REQUEST_THRESHOLD_MS));
+
   app.use(express.json({ limit: '1mb' }));
 
-  const apiLimiter = deps.apiRateLimiter ?? createApiRateLimiter();
+  const healthRouter = createHealthRouter(env, {
+    ...(deps.checkDatabaseReady ? { checkDatabase: deps.checkDatabaseReady } : {}),
+    isAiConfigured: env.AI_PROVIDER !== 'none' && Boolean(env.GEMINI_API_KEY ?? env.AI_API_KEY),
+    isWeatherEnabled: env.WEATHER_PROVIDER !== 'none',
+  });
+  app.use(healthRouter);
+
+  const apiLimiter =
+    deps.apiRateLimiter ??
+    createApiRateLimiter(120, 60_000, () => {
+      metrics.recordRateLimitHit();
+    });
   app.use(API_BASE_PATH, apiLimiter);
-  app.use(API_BASE_PATH, createHealthRouter(env));
+  app.use(API_BASE_PATH, healthRouter);
 
   if (deps.commerceRepository) {
     const commerceService = new CommerceService(deps.commerceRepository);
@@ -130,7 +177,11 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   }
 
   if (deps.repositories && deps.jwtConfig) {
-    const requireAuth = createRequireAuth(deps.jwtConfig);
+    const authRepo = deps.repositories.auth;
+    const requireAuth = createRequireAuth(deps.jwtConfig, async (userId) => {
+      const account = await authRepo.findUserById(userId);
+      return Boolean(account?.isActive);
+    });
     const authService = new AuthService(
       deps.repositories.auth,
       deps.repositories.audit,
@@ -142,17 +193,29 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       deps.repositories.audit,
     );
 
-    const authLimiter = deps.authRateLimiter ?? createAuthRateLimiter();
+    const authLimiter =
+      deps.authRateLimiter ??
+      createAuthRateLimiter(20, 15 * 60_000, () => {
+        metrics.recordRateLimitHit();
+      });
     const isProduction = env.NODE_ENV === 'production';
+    const requireAdmin = requireRole('ADMIN');
+    const metricsRouter = createMetricsRouter(metrics, requireAuth, requireAdmin);
+    app.use(metricsRouter);
+    app.use(API_BASE_PATH, metricsRouter);
     app.use(
       `${API_BASE_PATH}/auth`,
       authLimiter,
-      createAuthRouter(authService, requireAuth, isProduction),
+      createAuthRouter(authService, requireAuth, isProduction, (userId) => {
+        deps.recommendationService?.invalidateUserCache(userId);
+        deps.analyticsService?.invalidateUserCache(userId);
+      }),
     );
     app.use(
       `${API_BASE_PATH}/users`,
       createUsersRouter(userService, requireAuth, (userId) => {
         deps.recommendationService?.invalidateUserCache(userId);
+        deps.analyticsService?.invalidateUserCache(userId);
       }),
     );
     app.use(`${API_BASE_PATH}/preferences`, createPreferencesRouter(deps.repositories.preferences));
@@ -160,6 +223,16 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       app.use(
         `${API_BASE_PATH}/recommendations`,
         createRecommendationsRouter(deps.recommendationService, requireAuth),
+      );
+    }
+    if (deps.analyticsService) {
+      app.use(
+        `${API_BASE_PATH}/analytics`,
+        createAnalyticsRouter(deps.analyticsService, requireAuth),
+      );
+      app.use(
+        `${API_BASE_PATH}/personalization`,
+        createPersonalizationRouter(deps.analyticsService, requireAuth),
       );
     }
     app.use(`${API_BASE_PATH}/admin`, createAdminRouter(deps.repositories.audit, requireAuth));
@@ -170,6 +243,9 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     if (deps.checkoutOrderService) {
       app.use(
         `${API_BASE_PATH}/checkout`,
+        createStrictActionRateLimiter('checkout', 40, 60_000, () => {
+          metrics.recordRateLimitHit();
+        }),
         createCheckoutRouter(deps.checkoutOrderService, requireAuth),
       );
       app.use(
@@ -192,11 +268,42 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
           ? { recommendationService: deps.recommendationService }
           : {}),
       });
-      const { router: mcpRouter } = createMcpRouter({ adapter: mcpAdapter, requireAuth });
+      const { router: mcpRouter, closeAllSessions } = createMcpRouter({
+        adapter: mcpAdapter,
+        requireAuth,
+      });
+      deps.onRegisterMcpCleanup?.(closeAllSessions);
       app.use('/mcp', mcpRouter);
     }
+    if (deps.favoritesService) {
+      app.use(
+        `${API_BASE_PATH}/favorites`,
+        createFavoritesRouter(deps.favoritesService, requireAuth),
+      );
+    }
     if (deps.genieService) {
-      app.use(`${API_BASE_PATH}/genie`, createGenieRouter(deps.genieService, requireAuth));
+      app.use(
+        `${API_BASE_PATH}/genie`,
+        createStrictActionRateLimiter('genie', 45, 60_000, () => {
+          metrics.recordRateLimitHit();
+        }),
+        createGenieRouter(deps.genieService, requireAuth),
+      );
+    }
+    if (deps.groupOrderService) {
+      app.use(
+        `${API_BASE_PATH}/groups`,
+        createStrictActionRateLimiter('groups', 60, 60_000, () => {
+          metrics.recordRateLimitHit();
+        }),
+        createGroupOrdersRouter(deps.groupOrderService, requireAuth),
+      );
+    }
+    if (deps.notificationService) {
+      app.use(
+        `${API_BASE_PATH}/notifications`,
+        createNotificationsRouter(deps.notificationService, requireAuth),
+      );
     }
     if (deps.adminCommerceRepository) {
       const adminCommerceService = new AdminCommerceService(
@@ -211,7 +318,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   }
 
   app.use(notFoundHandler);
-  app.use(errorHandler);
+  app.use(createErrorHandler(logger, env.NODE_ENV));
 
   return app;
 }

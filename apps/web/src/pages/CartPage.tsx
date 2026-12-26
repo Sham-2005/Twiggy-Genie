@@ -131,7 +131,7 @@ export function CartPage() {
       ) : null}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-4 lg:col-span-2">
+        <div className="min-w-0 space-y-4 lg:col-span-2">
           {cart.restaurantId ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface px-5 py-4 shadow-[var(--shadow-card)]">
               <div className="flex items-center gap-3">

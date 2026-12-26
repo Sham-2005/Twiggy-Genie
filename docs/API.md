@@ -196,3 +196,26 @@ All endpoints require a valid Bearer access token and isolate personalization & 
 Common query params: `city`, `cuisine`, `mealSlot` (`breakfast`/`lunch`/`snacks`/`dinner`/`any`), `maxBudget`, `maxDeliveryMinutes`, `weather` (`hot`/`rainy`/`cold`/`clear`), `spiceLevel` (0–5), `dietaryOverride`, `excludeAllergens` (CSV), `quickDelivery`, `personalizationStrength` (0–1), `limit` (1–50).
 
 Docs: [RECOMMENDATION_ENGINE.md](RECOMMENDATION_ENGINE.md), [RECOMMENDATION_EVALUATION.md](RECOMMENDATION_EVALUATION.md).
+
+## Phase 9.4 — User Food Analytics & Personalization APIs
+
+All endpoints require a valid JWT for an active account (`401` otherwise) and strictly scope queries to `req.auth.userId`. Optional query parameters: `preset` (`week` | `month` | `year` | `all`), `from` (ISO date), `to` (ISO date). See [ANALYTICS_AND_PERSONALIZATION.md](./ANALYTICS_AND_PERSONALIZATION.md) for metric formulas and scoring weights.
+
+- `GET /api/v1/analytics/overview`
+- `GET /api/v1/analytics/orders`
+- `GET /api/v1/analytics/spending`
+- `GET /api/v1/analytics/cuisines`
+- `GET /api/v1/analytics/preferences`
+- `GET /api/v1/analytics/insights`
+- `GET /api/v1/personalization/profile`
+- `GET /api/v1/personalization/explanations`
+
+## Phase 9.5 — Health, Readiness & Operational Metrics
+
+- `GET /health/live` and `GET /api/v1/health/live` — lightweight process liveness (`200 OK`, no DB query).
+- `GET /health/ready` and `GET /api/v1/health/ready` — dependency readiness check (`SELECT 1` with `3s` timeout; `200` when ready, `503` when DB unavailable; optional AI/weather providers report `disabled` without failing readiness).
+- `GET /health` and `GET /api/v1/health` — safe operational summary (backward compatible).
+- `GET /metrics` and `GET /api/v1/metrics` — bounded-cardinality latency/error/timeout/slow-request metrics (**strictly ADMIN JWT required**; `401`/`403` otherwise).
+- All error responses include `requestId` (mirrored on `X-Request-Id` / `X-Correlation-Id`). Stack traces are emitted only when `NODE_ENV === 'development'`.
+
+See [OBSERVABILITY_AND_RELIABILITY.md](./OBSERVABILITY_AND_RELIABILITY.md) for logging, redaction, rate limits, graceful shutdown, database review, and performance baselines.

@@ -14,6 +14,7 @@ import {
 import { SearchBar } from '../components/ui/search-bar';
 import { commerceApi, usersApi } from '../lib/api-client';
 import { useDebouncedValue } from '../lib/use-debounce';
+import { useFavoriteIdsQuery, useFavoriteMutations } from '../lib/use-favorites';
 import { useUserProfileSummary } from '../lib/use-profile';
 import { cn } from '../lib/cn';
 
@@ -23,6 +24,8 @@ export function DiscoverPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { savedAllergyCodes, defaultCoords } = useUserProfileSummary();
+  const favoritesQuery = useFavoriteIdsQuery();
+  const { toggleDish, toggleRestaurant, isDishBusy, isRestaurantBusy } = useFavoriteMutations();
 
   const [queryInput, setQueryInput] = useState(searchParams.get('q') ?? '');
   const [city, setCity] = useState(searchParams.get('city') ?? '');
@@ -494,6 +497,9 @@ export function DiscoverPage() {
                   <RestaurantCard
                     key={r.id}
                     restaurant={r}
+                    isFavorite={favoritesQuery.restaurantIdSet.has(r.id)}
+                    favoriteBusy={isRestaurantBusy(r.id)}
+                    onToggleFavorite={toggleRestaurant}
                     onOpen={(id) => {
                       void navigate(`/restaurants/${encodeURIComponent(id)}`);
                     }}
@@ -515,6 +521,9 @@ export function DiscoverPage() {
                   <FoodCard
                     key={dish.id}
                     dish={dish}
+                    isFavorite={favoritesQuery.dishIdSet.has(dish.id)}
+                    favoriteBusy={isDishBusy(dish.id)}
+                    onToggleFavorite={toggleDish}
                     onOpen={(dishId) => {
                       void navigate(`/dishes/${encodeURIComponent(dishId)}`);
                     }}

@@ -396,10 +396,31 @@ describe('Phase 8.3 Food Discovery Experience', () => {
   it('renders Dish Detail with allergen disclaimer, explanation, and submits feedback', async () => {
     const user = userEvent.setup();
     const feedbackCalls: string[] = [];
+    let favSaved = false;
 
     globalThis.fetch = vi.fn<typeof fetch>((input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes('/dishes/D0001')) return Promise.resolve(okJson(mockDish));
+      const method = init?.method ?? 'GET';
+      if (method === 'GET' && url.endsWith('/favorites/ids')) {
+        return Promise.resolve(okJson({ dishIds: favSaved ? ['D0001'] : [], restaurantIds: [] }));
+      }
+      if (method === 'POST' && url.endsWith('/favorites/dishes/D0001')) {
+        favSaved = true;
+        return Promise.resolve(
+          okJson(
+            {
+              id: 'fav-d1',
+              dishId: 'D0001',
+              createdAt: '2026-12-26T10:00:00.000Z',
+              dish: mockDish,
+            },
+            201,
+          ),
+        );
+      }
+      if (url.includes('/dishes/D0001') && !url.includes('/favorites/')) {
+        return Promise.resolve(okJson(mockDish));
+      }
       if (url.includes('/recommendations/dishes')) {
         return Promise.resolve(
           okJson({
@@ -437,8 +458,11 @@ describe('Phase 8.3 Food Discovery Experience', () => {
 
     await user.click(screen.getByRole('button', { name: 'Like' }));
     expect(await screen.findByText('Recorded: LIKE')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Favourite' }));
-    expect(await screen.findByText('Recorded: FAVOURITE')).toBeInTheDocument();
-    expect(feedbackCalls).toEqual(['LIKE', 'FAVOURITE']);
+    const favButton = screen.getByRole('button', { name: 'Favourite' });
+    await user.click(favButton);
+    await waitFor(() => {
+      expect(favButton).toHaveAttribute('aria-pressed', 'true');
+    });
+    expect(feedbackCalls).toEqual(['LIKE']);
   });
 });

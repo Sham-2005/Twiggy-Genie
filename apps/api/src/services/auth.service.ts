@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { HTTP_STATUS, type AuthResponse, type AuthUserSummary } from '@twiggy/shared';
 import { HttpError } from '../middleware/error-handler.js';
 import type {
@@ -266,5 +267,103 @@ export class AuthService {
       throw new HttpError(HTTP_STATUS.UNAUTHORIZED, 'UNAUTHORIZED', 'Account is unavailable.');
     }
     return toUserSummary(user);
+  }
+
+  async changePassword(
+    userId: string,
+    input: { currentPassword: string; newPassword: string },
+    meta: RequestMeta,
+  ): Promise<{ passwordChanged: true; sessionsRevoked: true }> {
+    const user = await this.authRepo.findUserById(userId);
+    if (!user?.isActive) {
+      throw new HttpError(HTTP_STATUS.UNAUTHORIZED, 'UNAUTHORIZED', 'Account is unavailable.');
+    }
+
+    const matchesCurrent = await verifyPassword(input.currentPassword, user.passwordHash);
+    if (!matchesCurrent) {
+      throw new HttpError(
+        HTTP_STATUS.FORBIDDEN,
+        'INVALID_PASSWORD',
+        'Current password is incorrect.',
+      );
+    }
+
+    if (input.currentPassword === input.newPassword) {
+      throw new HttpError(
+        HTTP_STATUS.BAD_REQUEST,
+        'SAME_PASSWORD',
+        'New password must be different from your current password.',
+      );
+    }
+
+    const nextHash = await hashPassword(input.newPassword);
+    await this.authRepo.updatePasswordHash(userId, nextHash);
+    await this.authRepo.revokeAllUserRefreshTokens(userId, new Date());
+
+    await this.auditRepo.record({
+      actorUserId: userId,
+      action: 'AUTH_PASSWORD_CHANGED',
+      entityType: 'User',
+      entityId: userId,
+      ...(meta.ipAddress ? { ipAddress: meta.ipAddress } : {}),
+      ...(meta.userAgent ? { userAgent: meta.userAgent } : {}),
+    });
+
+    return { passwordChanged: true, sessionsRevoked: true };
+  }
+
+  async logoutAll(userId: string, meta: RequestMeta): Promise<{ loggedOutAll: true }> {
+    await this.authRepo.revokeAllUserRefreshTokens(userId, new Date());
+    await this.auditRepo.record({
+      actorUserId: userId,
+      action: 'AUTH_LOGOUT_ALL',
+      entityType: 'User',
+      entityId: userId,
+      ...(meta.ipAddress ? { ipAddress: meta.ipAddress } : {}),
+      ...(meta.userAgent ? { userAgent: meta.userAgent } : {}),
+    });
+    return { loggedOutAll: true };
+  }
+
+  async deleteAccount(
+    userId: string,
+    input: { currentPassword: string },
+    meta: RequestMeta,
+  ): Promise<{ deleted: true; strategy: 'ANONYMIZED_DEACTIVATION' }> {
+    const user = await this.authRepo.findUserById(userId);
+    if (!user?.isActive) {
+      throw new HttpError(HTTP_STATUS.UNAUTHORIZED, 'UNAUTHORIZED', 'Account is unavailable.');
+    }
+
+    const matchesCurrent = await verifyPassword(input.currentPassword, user.passwordHash);
+    if (!matchesCurrent) {
+      throw new HttpError(
+        HTTP_STATUS.FORBIDDEN,
+        'INVALID_PASSWORD',
+        'Current password is incorrect.',
+      );
+    }
+
+    const scrambledSecret = crypto.randomBytes(48).toString('base64url');
+    const scrambledPasswordHash = await hashPassword(scrambledSecret);
+    const anonymizedEmail = `deleted+${userId}@deleted.local`;
+
+    await this.authRepo.anonymizeAndDeactivateUser(userId, {
+      anonymizedEmail,
+      scrambledPasswordHash,
+      revokedAt: new Date(),
+    });
+
+    await this.auditRepo.record({
+      actorUserId: userId,
+      action: 'ACCOUNT_DELETED_ANONYMIZED',
+      entityType: 'User',
+      entityId: userId,
+      ...(meta.ipAddress ? { ipAddress: meta.ipAddress } : {}),
+      ...(meta.userAgent ? { userAgent: meta.userAgent } : {}),
+      metadata: { strategy: 'ANONYMIZED_DEACTIVATION' },
+    });
+
+    return { deleted: true, strategy: 'ANONYMIZED_DEACTIVATION' };
   }
 }

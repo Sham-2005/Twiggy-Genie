@@ -20,7 +20,10 @@ declare global {
   }
 }
 
-export function createRequireAuth(jwtConfig: JwtConfig): RequestHandler {
+export function createRequireAuth(
+  jwtConfig: JwtConfig,
+  isUserActive?: (userId: string) => Promise<boolean>,
+): RequestHandler {
   return async (req, _res, next) => {
     try {
       const header = req.headers.authorization;
@@ -42,6 +45,16 @@ export function createRequireAuth(jwtConfig: JwtConfig): RequestHandler {
       }
 
       const payload = await verifyAccessToken(token, jwtConfig);
+      if (isUserActive) {
+        const active = await isUserActive(payload.userId);
+        if (!active) {
+          throw new HttpError(
+            HTTP_STATUS.UNAUTHORIZED,
+            'ACCOUNT_DISABLED',
+            'Account is inactive or has been deleted.',
+          );
+        }
+      }
       req.auth = {
         userId: payload.userId,
         email: payload.email,

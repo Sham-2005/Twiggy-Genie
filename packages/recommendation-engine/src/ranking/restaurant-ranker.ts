@@ -123,8 +123,10 @@ export function rankRestaurants(input: {
       cuisine: restaurant.cuisine,
       prepMinutes: restaurant.avgPrepMinutes,
       mealSlot,
+      season: input.context.season,
       weather: input.context.weather,
       quickDelivery: input.context.quickDelivery,
+      isRestaurantOpen: restaurant.isCurrentlyOpen,
     });
     const feedbackAdjustment =
       (input.signals.feedback.restaurantAdjustments.get(restaurant.id) ?? 0) * 0.12;

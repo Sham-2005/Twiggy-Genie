@@ -1,10 +1,13 @@
 import type { PrismaClient } from '@twiggy/database';
 import {
+  NullWeatherProvider,
   RecommendationEngine,
   UserScopedRecommendationCache,
-  inferMealSlotFromHour,
+  describeWeatherCondition,
+  getLocalContext,
   type CombinedRecommendationsResult,
   type FeedbackEventRecord,
+  type IndianSeason,
   type MealSlot,
   type OrderHistorySignalItem,
   type RankedDishRecommendation,
@@ -12,9 +15,10 @@ import {
   type RecommendationFeedbackAction,
   type RecommendationRequestContext,
   type WeatherCondition,
+  type WeatherProvider,
+  type WeatherSourceKind,
 } from '@twiggy/recommendation-engine';
 import { HTTP_STATUS, type DishDto, type RestaurantSummaryDto } from '@twiggy/shared';
-import { getLocalDayAndMinutes } from '../commerce/availability.js';
 import { HttpError } from '../middleware/error-handler.js';
 import type { DishQueryParams, RestaurantQueryParams } from '../repositories/commerce-contracts.js';
 import type { RequestMeta } from '../repositories/contracts.js';
@@ -39,14 +43,18 @@ const VALID_ACTIONS = new Set<RecommendationFeedbackAction>([
 export class RecommendationService {
   private readonly engine = new RecommendationEngine();
   private readonly cache: UserScopedRecommendationCache<CombinedRecommendationsResult>;
+  private readonly weatherProvider: WeatherProvider;
 
   constructor(
     private readonly prisma: PrismaClient,
     private readonly commerceService: CommerceService,
     private readonly userService: UserService,
     cacheTtlSeconds = 300,
+    weatherProvider: WeatherProvider = new NullWeatherProvider(),
+    private readonly onUserSignalsChanged?: (userId: string) => void,
   ) {
     this.cache = new UserScopedRecommendationCache<CombinedRecommendationsResult>(cacheTtlSeconds);
+    this.weatherProvider = weatherProvider;
   }
 
   invalidateUserCache(userId: string): void {
@@ -54,13 +62,18 @@ export class RecommendationService {
   }
 
   private buildCacheKey(ctx: RecommendationRequestContext): string {
+    const localCtx = getLocalContext(new Date(), ctx.timezone);
     return JSON.stringify({
       city: ctx.city ?? null,
       cuisine: ctx.cuisine ?? null,
-      mealSlot: ctx.mealSlot ?? 'auto',
+      mealSlot: ctx.mealSlot ?? localCtx.mealSlot,
+      season: ctx.season ?? localCtx.season,
+      timezone: localCtx.timezone,
       maxBudget: ctx.maxBudget ?? null,
       maxDeliveryMinutes: ctx.maxDeliveryMinutes ?? null,
       weather: ctx.weather ?? null,
+      latGrid: ctx.lat !== undefined ? ctx.lat.toFixed(1) : null,
+      lngGrid: ctx.lng !== undefined ? ctx.lng.toFixed(1) : null,
       spiceLevel: ctx.spiceLevel ?? null,
       dietaryOverride: ctx.dietaryOverride ?? null,
       excludeAllergens: ctx.excludeAllergens ? [...ctx.excludeAllergens].sort() : [],
@@ -77,6 +90,7 @@ export class RecommendationService {
       take: 30,
       select: {
         restaurantId: true,
+        placedAt: true,
         restaurant: { select: { cuisine: true } },
         items: {
           select: {
@@ -91,6 +105,7 @@ export class RecommendationService {
 
     const signals: OrderHistorySignalItem[] = [];
     for (const order of orders) {
+      const placedAt = order.placedAt.toISOString();
       for (const item of order.items) {
         signals.push({
           restaurantId: order.restaurantId,
@@ -99,6 +114,7 @@ export class RecommendationService {
           spiceLevel: item.dish.spiceLevel,
           price: item.unitPrice,
           quantity: item.quantity,
+          placedAt,
         });
       }
     }
@@ -153,10 +169,15 @@ export class RecommendationService {
     const cached = this.cache.get(userId, cacheKey);
     if (cached) return cached;
 
-    const [profile, orderHistory, feedbackEvents] = await Promise.all([
+    const [profile, orderHistory, feedbackEvents, favDishes, favRestaurants] = await Promise.all([
       this.userService.getProfile(userId),
       this.loadOrderHistorySignals(userId),
       this.loadFeedbackEvents(userId),
+      this.prisma.favoriteDish.findMany({ where: { userId }, select: { dishId: true } }),
+      this.prisma.favoriteRestaurant.findMany({
+        where: { userId },
+        select: { restaurantId: true },
+      }),
     ]);
 
     const city = rawContext.city ?? profile.preferredCity ?? undefined;
@@ -165,8 +186,8 @@ export class RecommendationService {
       profile.addresses.find((a) => a.isDefault) ??
       profile.addresses[0];
 
-    const addrLat = defaultAddress?.lat ?? null;
-    const addrLng = defaultAddress?.lng ?? null;
+    const addrLat = rawContext.lat ?? defaultAddress?.lat ?? null;
+    const addrLng = rawContext.lng ?? defaultAddress?.lng ?? null;
     const hasCoords = addrLat !== null && addrLng !== null;
 
     const restQuery: RestaurantQueryParams = {
@@ -210,17 +231,44 @@ export class RecommendationService {
     if (wantsJain) dishQuery.jainFriendly = true;
     if (allergyCodes.length > 0) dishQuery.excludeAllergens = allergyCodes;
 
-    const [restRes, dishRes] = await Promise.all([
+    // Optional cached weather fetch (zero repeated calls; never exposes exact coordinates).
+    const weatherSnapshotPromise =
+      rawContext.weather === undefined && hasCoords
+        ? this.weatherProvider.getCurrentWeather({ lat: addrLat, lng: addrLng })
+        : Promise.resolve(null);
+
+    const [restRes, dishRes, weatherSnapshot] = await Promise.all([
       this.commerceService.listRestaurants(restQuery),
       this.commerceService.listDishes(dishQuery),
+      weatherSnapshotPromise,
     ]);
 
     const restaurantById = new Map<string, RestaurantSummaryDto>();
     for (const r of restRes.items) restaurantById.set(r.id, r);
 
-    const { minutesOfDay } = getLocalDayAndMinutes();
-    const effectiveMealSlot: MealSlot =
-      rawContext.mealSlot ?? inferMealSlotFromHour(Math.floor(minutesOfDay / 60));
+    const localCtx = getLocalContext(new Date(), rawContext.timezone);
+    const effectiveMealSlot: MealSlot = rawContext.mealSlot ?? localCtx.mealSlot;
+    const effectiveSeason: IndianSeason = rawContext.season ?? localCtx.season;
+    const effectiveWeather: WeatherCondition | undefined =
+      rawContext.weather ?? weatherSnapshot?.condition;
+    const weatherSource: WeatherSourceKind = rawContext.weather
+      ? 'explicit'
+      : weatherSnapshot
+        ? weatherSnapshot.source
+        : 'none';
+    const weatherSummary = rawContext.weather
+      ? describeWeatherCondition(rawContext.weather, null)
+      : (weatherSnapshot?.summary ?? undefined);
+
+    const mergedContext: RecommendationRequestContext = {
+      ...rawContext,
+      mealSlot: effectiveMealSlot,
+      season: effectiveSeason,
+      timezone: localCtx.timezone,
+      weatherSource,
+      ...(effectiveWeather ? { weather: effectiveWeather } : {}),
+      ...(weatherSummary ? { weatherSummary } : {}),
+    };
 
     const result = this.engine.recommend({
       profile,
@@ -229,10 +277,9 @@ export class RecommendationService {
       restaurantById,
       orderHistory,
       feedbackEvents,
-      context: {
-        ...rawContext,
-        mealSlot: effectiveMealSlot,
-      },
+      favoriteDishIds: favDishes.map((f) => f.dishId),
+      favoriteRestaurantIds: favRestaurants.map((f) => f.restaurantId),
+      context: mergedContext,
     });
 
     this.cache.set(userId, cacheKey, result);
@@ -366,6 +413,7 @@ export class RecommendationService {
     });
 
     this.invalidateUserCache(userId);
+    this.onUserSignalsChanged?.(userId);
     return { recorded: true, action: input.action, targetId: input.targetId };
   }
 }

@@ -95,6 +95,18 @@ enum GroupMemberRole {
   MEMBER
 }
 
+enum NotificationType {
+  ORDER_PLACED
+  ORDER_ACCEPTED
+  ORDER_PREPARING
+  ORDER_OUT_FOR_DELIVERY
+  ORDER_DELIVERED
+  ORDER_CANCELLED
+  RECOMMENDATION
+  ACCOUNT
+  SYSTEM
+}
+
 // =============================================================================
 // Identity, Auth & Preferences
 // =============================================================================
@@ -120,9 +132,13 @@ model User {
   conversations        Conversation[]
   hostedGroupOrders    GroupOrder[]           @relation("GroupOrderHost")
   groupOrderMembers    GroupOrderMember[]
+  groupOrderItems      GroupOrderItem[]
   auditLogs            AuditLog[]             @relation("AuditLogActor")
   couponRedemptions    CouponRedemption[]
   checkoutConfirmations CheckoutConfirmation[]
+  notifications         Notification[]
+  favoriteDishes        FavoriteDish[]
+  favoriteRestaurants   FavoriteRestaurant[]
 
   @@index([role])
   @@map("users")
@@ -287,6 +303,7 @@ model Restaurant {
   carts       Cart[]
   orders      Order[]
   groupOrders GroupOrder[]
+  favoritedBy FavoriteRestaurant[]
 
   @@index([city, cuisine])
   @@index([name])
@@ -334,6 +351,8 @@ model Dish {
   allergens   DishAllergen[]
   cartItems   CartItem[]
   orderItems  OrderItem[]
+  favoritedBy FavoriteDish[]
+  groupOrderItems GroupOrderItem[]
 
   @@index([restaurantId])
   @@index([name])
@@ -451,6 +470,7 @@ model Order {
   checkoutConfirmation CheckoutConfirmation?
   couponRedemption     CouponRedemption?
   payment              Payment?
+  groupOrder           GroupOrder?
 
   @@index([userId, placedAt])
   @@index([restaurantId, status])
@@ -638,21 +658,55 @@ model Message {
 }
 
 model GroupOrder {
-  id           String           @id @default(uuid())
-  hostUserId   String           @map("host_user_id")
-  restaurantId String           @map("restaurant_id")
-  code         String           @unique
-  status       GroupOrderStatus @default(OPEN)
-  expiresAt    DateTime?        @map("expires_at")
-  createdAt    DateTime         @default(now()) @map("created_at")
-  updatedAt    DateTime         @updatedAt @map("updated_at")
+  id                         String              @id @default(uuid())
+  hostUserId                 String              @map("host_user_id")
+  restaurantId               String              @map("restaurant_id")
+  code                       String              @unique
+  title                      String?
+  maxParticipants            Int                 @default(10) @map("max_participants")
+  status                     GroupOrderStatus    @default(OPEN)
+  expiresAt                  DateTime?           @map("expires_at")
+  orderId                    String?             @unique @map("order_id")
+  checkoutConfirmationId     String?             @unique @map("checkout_confirmation_id")
+  checkoutAddressId          String?             @map("checkout_address_id")
+  checkoutCouponCode         String?             @map("checkout_coupon_code")
+  checkoutPaymentMethod      PaymentMethod?      @map("checkout_payment_method")
+  checkoutSnapshotHash       String?             @map("checkout_snapshot_hash")
+  checkoutSnapshotJson       Json?               @map("checkout_snapshot_json")
+  checkoutExpiresAt          DateTime?           @map("checkout_expires_at")
+  checkoutHighValueConfirmed Boolean             @default(false) @map("checkout_high_value_confirmed")
+  checkoutTotalPaise         Int?                @map("checkout_total_paise")
+  createdAt                  DateTime            @default(now()) @map("created_at")
+  updatedAt                  DateTime            @updatedAt @map("updated_at")
 
   host       User               @relation("GroupOrderHost", fields: [hostUserId], references: [id], onDelete: Cascade)
   restaurant Restaurant         @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  order      Order?             @relation(fields: [orderId], references: [id], onDelete: SetNull)
   members    GroupOrderMember[]
+  items      GroupOrderItem[]
 
   @@index([hostUserId, status])
   @@map("group_orders")
+}
+
+model GroupOrderItem {
+  id           String   @id @default(uuid())
+  groupOrderId String   @map("group_order_id")
+  userId       String   @map("user_id")
+  dishId       String   @map("dish_id")
+  quantity     Int
+  notes        String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  groupOrder GroupOrder @relation(fields: [groupOrderId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dish       Dish       @relation(fields: [dishId], references: [id], onDelete: Restrict)
+
+  @@unique([groupOrderId, userId, dishId])
+  @@index([groupOrderId])
+  @@index([userId])
+  @@map("group_order_items")
 }
 
 model GroupOrderMember {
@@ -687,4 +741,50 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([action])
   @@map("audit_logs")
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String           @map("user_id")
+  type      NotificationType
+  title     String
+  message   String
+  dedupeKey String?          @unique @map("dedupe_key")
+  readAt    DateTime?        @map("read_at")
+  metadata  Json?
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+model FavoriteDish {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  dishId    String   @map("dish_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dish Dish @relation(fields: [dishId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dishId])
+  @@index([userId, createdAt])
+  @@map("favorite_dishes")
+}
+
+model FavoriteRestaurant {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  restaurantId String   @map("restaurant_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, restaurantId])
+  @@index([userId, createdAt])
+  @@map("favorite_restaurants")
 }

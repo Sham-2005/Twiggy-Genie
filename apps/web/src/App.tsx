@@ -2,11 +2,12 @@ import { Suspense, lazy } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary } from './components/layout/ErrorBoundary';
+import { NetworkStatusBanner } from './components/layout/NetworkStatusBanner';
 import { ToastContainer } from './components/ui/overlays';
 import { LoadingSpinner } from './components/ui/primitives';
 import { AppLayout, PublicLayout } from './layouts/AppLayouts';
 import { queryClient } from './lib/query-client';
-import { NotFoundPage, PlaceholderPage } from './pages/PlaceholderPage';
+import { NotFoundPage } from './pages/PlaceholderPage';
 import { ProtectedRoute, PublicOnlyRoute } from './router/guards';
 
 const LoginPage = lazy(() =>
@@ -47,6 +48,24 @@ const OrderDetailPage = lazy(() =>
 const GeniePage = lazy(() =>
   import('./pages/GeniePage').then((mod) => ({ default: mod.GeniePage })),
 );
+const GroupsPage = lazy(() =>
+  import('./pages/GroupsPage').then((mod) => ({ default: mod.GroupsPage })),
+);
+const GroupDetailPage = lazy(() =>
+  import('./pages/GroupDetailPage').then((mod) => ({ default: mod.GroupDetailPage })),
+);
+const AnalyticsPage = lazy(() =>
+  import('./pages/AnalyticsPage').then((mod) => ({ default: mod.AnalyticsPage })),
+);
+const NotificationsPage = lazy(() =>
+  import('./pages/NotificationsPage').then((mod) => ({ default: mod.NotificationsPage })),
+);
+const FavouritesPage = lazy(() =>
+  import('./pages/FavouritesPage').then((mod) => ({ default: mod.FavouritesPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((mod) => ({ default: mod.SettingsPage })),
+);
 
 export function AppRoutes() {
   return (
@@ -74,31 +93,17 @@ export function AppRoutes() {
             <Route path="/restaurants/:restaurantId" element={<RestaurantDetailPage />} />
             <Route path="/dishes/:dishId" element={<DishDetailPage />} />
             <Route path="/genie" element={<GeniePage />} />
-            <Route
-              path="/favourites"
-              element={
-                <PlaceholderPage
-                  title="Favourites"
-                  description="Saved dishes and restaurants synced with recommendation feedback."
-                  routePath="/favourites"
-                />
-              }
-            />
+            <Route path="/groups" element={<GroupsPage />} />
+            <Route path="/groups/:groupId" element={<GroupDetailPage />} />
+            <Route path="/analytics" element={<AnalyticsPage />} />
+            <Route path="/notifications" element={<NotificationsPage />} />
+            <Route path="/favourites" element={<FavouritesPage />} />
             <Route path="/cart" element={<CartPage />} />
             <Route path="/checkout" element={<CheckoutPage />} />
             <Route path="/orders" element={<OrdersPage />} />
             <Route path="/orders/:orderId" element={<OrderDetailPage />} />
             <Route path="/profile" element={<ProfilePage />} />
-            <Route
-              path="/settings"
-              element={
-                <PlaceholderPage
-                  title="Settings"
-                  description="Account, personalization reset, and session controls."
-                  routePath="/settings"
-                />
-              }
-            />
+            <Route path="/settings" element={<SettingsPage />} />
           </Route>
         </Route>
 
@@ -114,6 +119,7 @@ export function App() {
       <ErrorBoundary>
         <BrowserRouter>
           <AppRoutes />
+          <NetworkStatusBanner />
           <ToastContainer />
         </BrowserRouter>
       </ErrorBoundary>

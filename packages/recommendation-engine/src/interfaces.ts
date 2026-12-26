@@ -23,8 +23,10 @@ export interface RecommendationStrategy {
   rank(query: RecommendationQuery): Promise<Result<readonly ScoredCandidate[]>>;
 }
 
-export type MealSlot = 'breakfast' | 'lunch' | 'snacks' | 'dinner' | 'any';
+export type MealSlot = 'breakfast' | 'lunch' | 'snacks' | 'dinner' | 'late_night' | 'any';
 export type WeatherCondition = 'hot' | 'rainy' | 'cold' | 'clear';
+export type IndianSeason = 'summer' | 'monsoon' | 'winter';
+export type WeatherSourceKind = 'open_meteo' | 'explicit' | 'none';
 
 export type RecommendationFeedbackAction =
   'LIKE' | 'DISLIKE' | 'FAVOURITE' | 'UNFAVOURITE' | 'DISMISS' | 'RESET';
@@ -36,6 +38,8 @@ export interface FeedbackEventRecord {
   readonly createdAt: string;
 }
 
+export type PreferenceConfidenceLevel = 'LOW' | 'MEDIUM' | 'HIGH';
+
 export interface OrderHistorySignalItem {
   readonly restaurantId: string;
   readonly cuisine: string;
@@ -43,6 +47,8 @@ export interface OrderHistorySignalItem {
   readonly spiceLevel: number;
   readonly price: number;
   readonly quantity: number;
+  /** Optional ISO timestamp for exponential recency weighting (recent orders outweigh old orders). */
+  readonly placedAt?: string;
 }
 
 export interface RecommendationWeights {
@@ -93,15 +99,23 @@ export interface UserPreferenceSignals {
   readonly orderRestaurantCounts: ReadonlyMap<string, number>;
   readonly feedback: ProcessedFeedbackSignals;
   readonly personalizationStrength: number; // 0 = disabled/reset, 1 = normal
+  readonly confidenceLevel?: PreferenceConfidenceLevel;
 }
 
 export interface RecommendationRequestContext {
   readonly city?: string;
   readonly cuisine?: string;
   readonly mealSlot?: MealSlot;
+  readonly season?: IndianSeason;
+  readonly timezone?: string;
   readonly maxBudget?: number;
   readonly maxDeliveryMinutes?: number;
   readonly weather?: WeatherCondition;
+  readonly weatherSource?: WeatherSourceKind;
+  readonly weatherSummary?: string;
+  /** Optional server-side lookup coordinates only; never echoed in API responses. */
+  readonly lat?: number;
+  readonly lng?: number;
   readonly spiceLevel?: number;
   readonly dietaryOverride?: 'veg' | 'vegan' | 'egg' | 'nonveg' | 'jain';
   readonly excludeAllergens?: readonly string[];
@@ -143,11 +157,15 @@ export interface RankedRestaurantRecommendation {
 export interface CombinedRecommendationsResult {
   readonly context: {
     readonly mealSlot: MealSlot;
+    readonly season: IndianSeason;
+    readonly timezone: string;
     readonly city: string | null;
     readonly cuisine: string | null;
     readonly maxBudget: number | null;
     readonly maxDeliveryMinutes: number | null;
     readonly weather: WeatherCondition | null;
+    readonly weatherSource: WeatherSourceKind;
+    readonly weatherSummary: string | null;
     readonly dietaryCodes: readonly string[];
     readonly excludedAllergens: readonly string[];
   };
@@ -164,6 +182,9 @@ export interface RecommendationInputBundle {
   readonly restaurantById: ReadonlyMap<string, RestaurantSummaryDto>;
   readonly orderHistory: readonly OrderHistorySignalItem[];
   readonly feedbackEvents: readonly FeedbackEventRecord[];
+  /** Optional persisted explicit favorites (FavoriteDish / FavoriteRestaurant tables). */
+  readonly favoriteDishIds?: readonly string[];
+  readonly favoriteRestaurantIds?: readonly string[];
   readonly context: RecommendationRequestContext;
 }
 

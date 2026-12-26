@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, MapPin, PackageCheck, Plus, Store, Truck } from 'lucide-react';
+import { AlertTriangle, Heart, MapPin, PackageCheck, Plus, Store, Truck } from 'lucide-react';
 import type { DishDto } from '@twiggy/shared';
 import type { GenieStructuredDataDto } from '../../lib/api-client';
+import { cn } from '../../lib/cn';
 import { formatOrderStatusLabel, getOrderStatusBadgeVariant } from '../../lib/order-format';
 import { formatPaise, useCartMutations } from '../../lib/use-cart';
+import { useFavoriteIdsQuery, useFavoriteMutations } from '../../lib/use-favorites';
 import { Badge, Button } from '../ui/primitives';
 import {
   AllergenWarning,
@@ -16,6 +18,8 @@ import {
 
 export function GenieCommerceCards({ data }: { data: GenieStructuredDataDto }) {
   const { addItem } = useCartMutations();
+  const favoritesQuery = useFavoriteIdsQuery();
+  const { toggleDish, toggleRestaurant, isDishBusy, isRestaurantBusy } = useFavoriteMutations();
   const [addingDishId, setAddingDishId] = useState<string | null>(null);
   const inFlightRef = useRef<string | null>(null);
 
@@ -61,7 +65,36 @@ export function GenieCommerceCards({ data }: { data: GenieStructuredDataDto }) {
                       {r.cuisine} · {priceLabel}
                     </p>
                   </div>
-                  <RatingDisplay rating={r.rating} />
+                  <div className="flex items-center gap-1.5">
+                    <RatingDisplay rating={r.rating} />
+                    <button
+                      type="button"
+                      aria-label={
+                        favoritesQuery.restaurantIdSet.has(r.id)
+                          ? `Remove ${r.name} from favorites`
+                          : `Save ${r.name} to favorites`
+                      }
+                      aria-pressed={favoritesQuery.restaurantIdSet.has(r.id)}
+                      disabled={isRestaurantBusy(r.id)}
+                      onClick={() => {
+                        toggleRestaurant(r.id, favoritesQuery.restaurantIdSet.has(r.id));
+                      }}
+                      className={cn(
+                        'inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border transition-colors disabled:opacity-50',
+                        favoritesQuery.restaurantIdSet.has(r.id)
+                          ? 'border-accent bg-surface text-accent'
+                          : 'border-border bg-surface text-ink-muted hover:text-accent',
+                      )}
+                    >
+                      <Heart
+                        className={cn(
+                          'h-3.5 w-3.5',
+                          favoritesQuery.restaurantIdSet.has(r.id) && 'fill-current',
+                        )}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
@@ -110,6 +143,11 @@ export function GenieCommerceCards({ data }: { data: GenieStructuredDataDto }) {
               key={dish.id}
               dish={dish}
               adding={addingDishId === dish.id}
+              isFavorite={favoritesQuery.dishIdSet.has(dish.id)}
+              favoriteBusy={isDishBusy(dish.id)}
+              onToggleFavorite={() => {
+                toggleDish(dish.id, favoritesQuery.dishIdSet.has(dish.id));
+              }}
               onAdd={() => {
                 handleAddDish(dish);
               }}
@@ -129,6 +167,11 @@ export function GenieCommerceCards({ data }: { data: GenieStructuredDataDto }) {
                 explanation={rec.explanation}
                 disclaimer={rec.disclaimer}
                 adding={addingDishId === rec.dish.id}
+                isFavorite={favoritesQuery.dishIdSet.has(rec.dish.id)}
+                favoriteBusy={isDishBusy(rec.dish.id)}
+                onToggleFavorite={() => {
+                  toggleDish(rec.dish.id, favoritesQuery.dishIdSet.has(rec.dish.id));
+                }}
                 onAdd={() => {
                   handleAddDish(rec.dish);
                 }}
@@ -210,19 +253,44 @@ function ChatDishCard({
   explanation,
   disclaimer,
   adding,
+  isFavorite,
+  favoriteBusy,
+  onToggleFavorite,
   onAdd,
 }: {
   dish: DishDto;
   explanation?: string | undefined;
   disclaimer?: string | undefined;
   adding: boolean;
+  isFavorite: boolean;
+  favoriteBusy: boolean;
+  onToggleFavorite: () => void;
   onAdd: () => void;
 }) {
   return (
     <article className="flex min-w-0 flex-col gap-2 rounded-2xl border border-border bg-surface p-3.5 shadow-[var(--shadow-card)]">
       <div className="flex items-start justify-between gap-2">
         <DietaryBadge vegType={dish.vegType} jainFriendly={dish.jainFriendly} />
-        <RatingDisplay rating={dish.rating} />
+        <div className="flex items-center gap-1.5">
+          <RatingDisplay rating={dish.rating} />
+          <button
+            type="button"
+            aria-label={
+              isFavorite ? `Remove ${dish.name} from favorites` : `Save ${dish.name} to favorites`
+            }
+            aria-pressed={isFavorite}
+            disabled={favoriteBusy}
+            onClick={onToggleFavorite}
+            className={cn(
+              'inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border transition-colors disabled:opacity-50',
+              isFavorite
+                ? 'border-accent bg-surface text-accent'
+                : 'border-border bg-surface text-ink-muted hover:text-accent',
+            )}
+          >
+            <Heart className={cn('h-3.5 w-3.5', isFavorite && 'fill-current')} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <div className="min-w-0">

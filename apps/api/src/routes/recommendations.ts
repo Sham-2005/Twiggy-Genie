@@ -10,10 +10,14 @@ import { extractRequestMeta } from './request-meta.js';
 const recQuerySchema = z.object({
   city: z.string().trim().max(80).optional(),
   cuisine: z.string().trim().max(80).optional(),
-  mealSlot: z.enum(['breakfast', 'lunch', 'snacks', 'dinner', 'any']).optional(),
+  mealSlot: z.enum(['breakfast', 'lunch', 'snacks', 'dinner', 'late_night', 'any']).optional(),
+  season: z.enum(['summer', 'monsoon', 'winter']).optional(),
+  timezone: z.string().trim().max(64).optional(),
   maxBudget: z.coerce.number().int().min(1).max(100_000).optional(),
   maxDeliveryMinutes: z.coerce.number().int().min(5).max(180).optional(),
   weather: z.enum(['hot', 'rainy', 'cold', 'clear']).optional(),
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
   spiceLevel: z.coerce.number().int().min(0).max(5).optional(),
   dietaryOverride: z.enum(['veg', 'vegan', 'egg', 'nonveg', 'jain']).optional(),
   excludeAllergens: csvListSchema.optional(),
@@ -50,6 +54,13 @@ function toRecContext(parsed: z.infer<typeof recQuerySchema>): RecommendationReq
   if (parsed.cuisine !== undefined) (ctx as { cuisine?: string }).cuisine = parsed.cuisine;
   if (parsed.mealSlot !== undefined)
     (ctx as { mealSlot?: typeof parsed.mealSlot }).mealSlot = parsed.mealSlot;
+  if (parsed.season !== undefined)
+    (ctx as { season?: typeof parsed.season }).season = parsed.season;
+  if (parsed.timezone !== undefined) (ctx as { timezone?: string }).timezone = parsed.timezone;
+  if (parsed.lat !== undefined && parsed.lng !== undefined) {
+    (ctx as { lat?: number }).lat = parsed.lat;
+    (ctx as { lng?: number }).lng = parsed.lng;
+  }
   if (parsed.maxBudget !== undefined) (ctx as { maxBudget?: number }).maxBudget = parsed.maxBudget;
   if (parsed.maxDeliveryMinutes !== undefined) {
     (ctx as { maxDeliveryMinutes?: number }).maxDeliveryMinutes = parsed.maxDeliveryMinutes;

@@ -13,6 +13,7 @@ const chatSchema = z
   .object({
     message: z.string().trim().min(1).max(2000),
     conversationId: z.string().uuid().optional(),
+    preferredLanguage: z.enum(['auto', 'en', 'hi', 'hinglish']).optional(),
   })
   .strict();
 
@@ -34,8 +35,13 @@ export function createGenieRouter(genieService: GenieService, requireAuth: Reque
   router.post('/chat', async (req, res, next) => {
     try {
       const body = chatSchema.parse(req.body);
-      const input: { conversationId?: string; message: string } = { message: body.message };
+      const input: {
+        conversationId?: string;
+        message: string;
+        preferredLanguage?: 'auto' | 'en' | 'hi' | 'hinglish';
+      } = { message: body.message };
       if (body.conversationId) input.conversationId = body.conversationId;
+      if (body.preferredLanguage) input.preferredLanguage = body.preferredLanguage;
 
       const response = await genieService.chat(requireUserId(req.auth?.userId), input);
       const payload: ApiResponse<GenieAgentResponse> = {
@@ -53,8 +59,13 @@ export function createGenieRouter(genieService: GenieService, requireAuth: Reque
     try {
       const body = chatSchema.parse(req.body);
       const userId = requireUserId(req.auth?.userId);
-      const input: { conversationId?: string; message: string } = { message: body.message };
+      const input: {
+        conversationId?: string;
+        message: string;
+        preferredLanguage?: 'auto' | 'en' | 'hi' | 'hinglish';
+      } = { message: body.message };
       if (body.conversationId) input.conversationId = body.conversationId;
+      if (body.preferredLanguage) input.preferredLanguage = body.preferredLanguage;
 
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
