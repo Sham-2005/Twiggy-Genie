@@ -11,6 +11,7 @@ import { createErrorHandler, notFoundHandler } from './middleware/error-handler.
 import {
   createApiRateLimiter,
   createAuthRateLimiter,
+  createEvalTokenRateLimiter,
   createStrictActionRateLimiter,
 } from './middleware/rate-limit.js';
 import { requestContextMiddleware } from './middleware/request-context.js';
@@ -30,6 +31,7 @@ import { createAuthRouter } from './routes/auth.js';
 import { createCartRouter } from './routes/cart.js';
 import { createCategoriesRouter } from './routes/categories.js';
 import { createDishesRouter } from './routes/dishes.js';
+import { createEvalRouter } from './routes/eval.js';
 import { createFavoritesRouter } from './routes/favorites.js';
 import { createGenieRouter } from './routes/genie.js';
 import { createGroupOrdersRouter } from './routes/groups.js';
@@ -74,6 +76,7 @@ export interface AppDependencies {
   jwtConfig?: JwtConfig;
   apiRateLimiter?: RateLimitRequestHandler;
   authRateLimiter?: RateLimitRequestHandler;
+  evalRateLimiter?: RateLimitRequestHandler;
   logger?: StructuredLogger;
   metrics?: ApiMetricsRegistry;
   checkDatabaseReady?: () => Promise<void>;
@@ -207,6 +210,16 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     const metricsRouter = createMetricsRouter(metrics, requireAuth, requireAdmin);
     app.use(metricsRouter);
     app.use(API_BASE_PATH, metricsRouter);
+    const evalLimiter =
+      deps.evalRateLimiter ??
+      createEvalTokenRateLimiter(30, 60_000, () => {
+        metrics.recordRateLimitHit();
+      });
+    app.use(
+      '/api/eval',
+      evalLimiter,
+      createEvalRouter(authService, userService, deps.repositories.preferences),
+    );
     app.use(
       `${API_BASE_PATH}/auth`,
       authLimiter,

@@ -95,3 +95,17 @@ export function createStrictActionRateLimiter(
     ...(onLimitHit ? { onLimitHit } : {}),
   });
 }
+
+export function createEvalTokenRateLimiter(
+  limit = 30,
+  windowMs = 60_000,
+  onLimitHit?: () => void,
+): RateLimitRequestHandler {
+  return createRateLimiter({
+    windowMs,
+    limit,
+    scope: 'eval_token',
+    message: 'Evaluation token rate limit exceeded. Please try again shortly.',
+    ...(onLimitHit ? { onLimitHit } : {}),
+  });
+}

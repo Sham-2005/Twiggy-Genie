@@ -29,6 +29,7 @@ export default tseslint.config(
             'vitest.config.ts',
             'apps/web/vite.config.ts',
             'apps/web/vitest.config.ts',
+            'scripts/*.mjs',
           ],
         },
         tsconfigRootDir: import.meta.dirname,
@@ -67,7 +68,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ['*.mjs', 'vitest.config.ts', 'apps/web/vite.config.ts', 'apps/web/vitest.config.ts'],
+    files: [
+      '*.mjs',
+      'scripts/*.mjs',
+      'vitest.config.ts',
+      'apps/web/vite.config.ts',
+      'apps/web/vitest.config.ts',
+    ],
     ...tseslint.configs.disableTypeChecked,
     languageOptions: {
       globals: globals.node,

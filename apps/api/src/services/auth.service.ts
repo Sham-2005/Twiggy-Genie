@@ -98,6 +98,46 @@ export class AuthService {
     return this.issueTokenPair(user, meta);
   }
 
+  /**
+   * Provisions a fresh, isolated CUSTOMER evaluation account using existing user creation,
+   * password hashing, auditing, and HS256 access-token signing. Never mints or exposes
+   * refresh tokens and never grants elevated roles.
+   */
+  async registerEvaluationAccount(
+    profileSummary: { diet: string; allergenCount: number; city: string; budget: number },
+    meta: RequestMeta,
+  ): Promise<{ user: AuthUserSummary; accessToken: string }> {
+    const email = `eval+${crypto.randomUUID()}@eval.twiggy.local`;
+    const randomPassword = crypto.randomBytes(36).toString('base64url');
+    const passwordHash = await hashPassword(randomPassword);
+
+    const user = await this.authRepo.createUserWithProfile({
+      email,
+      passwordHash,
+      fullName: 'Evaluation User',
+      role: 'CUSTOMER',
+    });
+
+    await this.auditRepo.record({
+      actorUserId: user.id,
+      action: 'EVAL_TOKEN_ISSUED',
+      entityType: 'User',
+      entityId: user.id,
+      ...(meta.ipAddress ? { ipAddress: meta.ipAddress } : {}),
+      ...(meta.userAgent ? { userAgent: meta.userAgent } : {}),
+      metadata: {
+        evaluationAccount: true,
+        diet: profileSummary.diet,
+        allergenCount: profileSummary.allergenCount,
+        city: profileSummary.city,
+        budget: profileSummary.budget,
+      },
+    });
+
+    const accessToken = await signAccessToken(user, this.jwtConfig);
+    return { user: toUserSummary(user), accessToken };
+  }
+
   async login(
     input: { email: string; password: string },
     meta: RequestMeta,

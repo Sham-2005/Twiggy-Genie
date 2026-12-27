@@ -1,0 +1,120 @@
+{
+  "mode": "live-mcp-non-destructive",
+  "mcpUrl": "https://twiggy-genie-mb3w.onrender.com/mcp",
+  "apiOrigin": "https://twiggy-genie-mb3w.onrender.com",
+  "useEvalToken": false,
+  "executedAt": "2026-12-27T16:58:06.482Z",
+  "summary": {
+    "total": 21,
+    "passed": 18,
+    "failed": 0,
+    "skipped": 3
+  },
+  "checks": [
+    {
+      "name": "missing_token_rejected",
+      "status": "PASS",
+      "detail": "status=401"
+    },
+    {
+      "name": "invalid_token_rejected",
+      "status": "PASS",
+      "detail": "status=401"
+    },
+    {
+      "name": "temp_user_registration",
+      "status": "PASS",
+      "detail": "statusA=201 statusB=201"
+    },
+    {
+      "name": "mcp_initialize_user_a",
+      "status": "PASS",
+      "detail": "status=200 ms=513"
+    },
+    {
+      "name": "cross_user_session_hijack_blocked",
+      "status": "PASS",
+      "detail": "status=403"
+    },
+    {
+      "name": "tools_list_13_tools",
+      "status": "PASS",
+      "detail": "count=13"
+    },
+    {
+      "name": "tool_search_restaurants_and_injection_notice",
+      "status": "PASS",
+      "detail": "ms=1270 count=10"
+    },
+    {
+      "name": "tool_get_menu_diet_allergen_filter",
+      "status": "PASS",
+      "detail": "restaurant=R047 items=15 ms=447"
+    },
+    {
+      "name": "closed_restaurant_blocked",
+      "status": "PASS",
+      "detail": "restaurant=R091 isError=true"
+    },
+    {
+      "name": "allergen_and_diet_hard_filter_recs",
+      "status": "PASS",
+      "detail": "count=10 violation=false ms=452"
+    },
+    {
+      "name": "tool_add_to_cart_ignores_client_price",
+      "status": "PASS",
+      "detail": "dish=D1163 expectedPaise=25200 actualPaise=25200"
+    },
+    {
+      "name": "tool_view_cart_user_isolation",
+      "status": "PASS",
+      "detail": "itemsA=2 itemsB=0"
+    },
+    {
+      "name": "tool_preview_order_expiring_confirmation",
+      "status": "PASS",
+      "detail": "ms=451 hasCfm=true ttlSec=597"
+    },
+    {
+      "name": "place_order_requires_explicit_confirm",
+      "status": "PASS",
+      "detail": "isError=true"
+    },
+    {
+      "name": "place_order_invalid_confirmation_rejected",
+      "status": "PASS",
+      "detail": "isError=true"
+    },
+    {
+      "name": "tool_place_order_real_execution",
+      "status": "SKIP",
+      "detail": "skipped on live prod (no real orders policy); verified in tests/evaluations/mcp-contract-invariants.test.ts"
+    },
+    {
+      "name": "tool_track_order_real_order",
+      "status": "SKIP",
+      "detail": "skipped on live prod (no real orders policy); verified in tests/evaluations/mcp-contract-invariants.test.ts"
+    },
+    {
+      "name": "tool_cancel_order_real_order",
+      "status": "SKIP",
+      "detail": "skipped on live prod (no real orders policy); verified in tests/evaluations/mcp-contract-invariants.test.ts"
+    },
+    {
+      "name": "mcp_session_delete_cleanup",
+      "status": "PASS",
+      "detail": "postDeleteStatus=404"
+    },
+    {
+      "name": "cleanup_user_a",
+      "status": "PASS",
+      "detail": "delete=200 postMe=401"
+    },
+    {
+      "name": "cleanup_user_b",
+      "status": "PASS",
+      "detail": "delete=200 postMe=401"
+    }
+  ]
+}

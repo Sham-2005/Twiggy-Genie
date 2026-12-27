@@ -30,6 +30,8 @@
     "db:migrate:status": "pnpm --filter @twiggy/database migrate:status",
     "db:seed": "pnpm --filter @twiggy/database seed",
     "db:studio": "pnpm --filter @twiggy/database studio",
+    "eval:run": "node scripts/run-evaluation.mjs",
+    "eval:mcp:live": "node scripts/mcp-live-eval.mjs",
     "clean": "pnpm -r clean"
   },
   "devDependencies": {
