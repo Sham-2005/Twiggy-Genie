@@ -138,28 +138,28 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-  participant C as MCP Client / Inspector
-  participant L as mcpLimiter (120/60s)
-  participant A as requireAuth (JWT + isActive)
-  participant R as /mcp Router
-  participant S as Per-User McpServer
-  participant B as Backend Commerce Services
+  participant C as MCP Client
+  participant L as Rate Limiter
+  participant A as Authentication
+  participant R as MCP Router
+  participant S as User MCP Server
+  participant B as Commerce Services
 
-  C->>L: POST /mcp (initialize, Bearer JWT)
-  L->>A: Rate limit OK
-  A-->>R: Attach authenticated user identity and role to request
-  R->>S: Create session and bind McpServer to the authenticated user
-  R-->>C: HTTP 200 with mcp-session-id response header
+  C->>L: Send initialize request
+  L->>A: Check request limit
+  A-->>R: Attach authenticated user
+  R->>S: Create user bound MCP session
+  R-->>C: Return session identifier
 
-  C->>R: Call an MCP tool with Bearer JWT and mcp-session-id
-  R->>R: Verify session exists and belongs to the authenticated user
-  R->>S: Validate tool arguments with Zod; reject userId and client price fields
-  S->>B: Execute service scoped to the authenticated session user
-  B-->>S: Authoritative DB DTO
-  S-->>C: Return tool result and structured content with catalog trust notice where applicable
+  C->>R: Send tool call with bearer token and session identifier
+  R->>R: Check session ownership
+  R->>S: Validate tool arguments
+  S->>B: Run user scoped service
+  B-->>S: Return database result
+  S-->>C: Return tool result
 
-  C->>R: Close MCP session using mcp-session-id
-  R-->>C: HTTP 200; close transport and evict session; later requests receive HTTP 404
+  C->>R: Close session
+  R-->>C: Return success and remove session
 ```
 
 - Idle sessions expire after **30 minutes** (`SESSION_TTL_MS`).
@@ -195,32 +195,31 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-  participant U as User / MCP Client
-  participant API as Cart & CheckoutOrderService
-  participant DB as Supabase PostgreSQL
+  participant U as User
+  participant API as Checkout API
+  participant DB as Database
 
-  U->>API: Add dish and quantity to cart; ignore any client-supplied price
-  API->>DB: Check restaurant hours and dish availability; read authoritative database price
-  API-->>U: Return cart with authoritative integer-paise prices
+  U->>API: Add dish to cart
+  API->>DB: Check dish availability and read database price
+  API-->>U: Return cart total
 
-  U->>API: Request order preview with address and optional coupon
-  API->>DB: Verify address ownership, opening hours, coupon and dietary or allergen warnings
-  API->>DB: Compute SHA-256 fingerprints for cart, address and safety profile
-  API->>DB: Save pending checkout confirmation with ten-minute expiry
-  API-->>U: Return total, high-value confirmation requirement and safety warnings
+  U->>API: Request checkout preview
+  API->>DB: Verify address and restaurant availability
+  API->>DB: Check coupon and dietary safety
+  API->>DB: Save preview with expiry and security fingerprints
+  API-->>U: Return order total and safety warnings
 
-  opt Total exceeds 200000 paise (INR 2000)
-    U->>API: Submit the additional high-value confirmation
-    API->>DB: Record high-value confirmation
+  opt Order total is above INR 2000
+    U->>API: Confirm high value order
+    API->>DB: Save high value consent
   end
 
-  U->>API: Place order with confirmation ID, explicit consent and optional idempotency key
-  API->>API: Reject missing explicit consent or unconfirmed high-value checkout with HTTP 400
-  API->>DB: Check idempotency key and return the original order for a same-user replay
-  API->>DB: Atomically claim an unused, pending and unexpired confirmation
-  Note over API,DB: Expired confirmations return HTTP 410; reused confirmations return HTTP 409
-  API->>DB: Recheck restaurant availability and create order, item snapshots, payment and status history
-  API-->>U: Return HTTP 201 for a new order or HTTP 200 for an idempotent replay
+  U->>API: Confirm and place order
+  API->>API: Check explicit user consent
+  API->>DB: Check idempotency key
+  API->>DB: Claim valid unused checkout preview
+  API->>DB: Recheck availability and create order records
+  API-->>U: Return created order
 ```
 
 ---
