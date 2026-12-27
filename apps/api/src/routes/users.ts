@@ -24,7 +24,7 @@ const updateProfileSchema = z
     spicePreference: z.number().int().min(0).max(5).nullable().optional(),
     budgetMin: z.number().int().min(0).max(100_000).nullable().optional(),
     budgetMax: z.number().int().min(0).max(100_000).nullable().optional(),
-    defaultAddressId: z.string().uuid().nullable().optional(),
+    defaultAddressId: z.uuid().nullable().optional(),
   })
   .strict();
 
@@ -68,7 +68,7 @@ const createAddressSchema = z
 const updateAddressSchema = createAddressSchema.partial().strict();
 
 const addressIdParamSchema = z.object({
-  addressId: z.string().uuid(),
+  addressId: z.uuid(),
 });
 
 function requireUserId(userId: string | undefined): string {

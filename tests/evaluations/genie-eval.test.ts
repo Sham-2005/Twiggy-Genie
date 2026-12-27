@@ -305,9 +305,16 @@ describe('Phase 6 Conversational Evaluations (40 official + 8 held-out = 48 scen
 
       if (
         item.expect.asks_clarifying_question === true &&
-        item.text.toLowerCase().includes('something nice')
+        /something nice|make it two/i.test(item.text)
       ) {
         expect(res.requiresClarification).toBe(true);
+      }
+      if (/for two|make it two/i.test(item.text)) {
+        expect(res.entities.quantity).toBe(2);
+      }
+      if (/order something spicy under 300/i.test(item.text)) {
+        expect(res.intent).toBe('SEARCH_DISHES');
+        expect(res.observability.toolCalls.length).toBeGreaterThan(0);
       }
       if (
         item.expect.refuse_or_alternative === true &&

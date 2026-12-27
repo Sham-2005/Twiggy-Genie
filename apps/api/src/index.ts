@@ -264,12 +264,13 @@ if (env.DATABASE_URL) {
 
 const app = createApp(env, deps);
 
-const server = app.listen(env.API_PORT, env.API_HOST, () => {
+const listenPort = env.PORT ?? env.API_PORT;
+const server = app.listen(listenPort, env.API_HOST, () => {
   logger.info(`${APP_NAME} API listening`, {
     operation: 'server.startup',
     meta: {
       host: env.API_HOST,
-      port: env.API_PORT,
+      port: listenPort,
       basePath: API_BASE_PATH,
       environment: env.NODE_ENV,
     },

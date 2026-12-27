@@ -11,13 +11,14 @@ import {
   clearRefreshTokenCookie,
   getRefreshTokenFromCookie,
   setRefreshTokenCookie,
+  type CookieSameSite,
 } from '../security/cookies.js';
 import type { AuthService } from '../services/auth.service.js';
 import { extractRequestMeta } from './request-meta.js';
 
 const registerSchema = z
   .object({
-    email: z.string().email().max(254),
+    email: z.email().max(254),
     password: z
       .string()
       .min(8, 'Password must be at least 8 characters long.')
@@ -28,7 +29,7 @@ const registerSchema = z
 
 const loginSchema = z
   .object({
-    email: z.string().email().max(254),
+    email: z.email().max(254),
     password: z.string().min(1).max(128),
   })
   .strict();
@@ -53,7 +54,7 @@ const deleteAccountSchema = z
   .object({
     currentPassword: z.string().min(1, 'Current password is required.').max(128),
     confirmation: z.literal('DELETE', {
-      errorMap: () => ({ message: 'Type DELETE to confirm account deletion.' }),
+      error: 'Type DELETE to confirm account deletion.',
     }),
   })
   .strict();
@@ -63,6 +64,7 @@ export function createAuthRouter(
   requireAuth: RequestHandler,
   isProduction: boolean,
   onAccountDeleted?: (userId: string) => void,
+  cookieSameSite?: CookieSameSite,
 ): Router {
   const router = Router();
 
@@ -73,7 +75,13 @@ export function createAuthRouter(
         body,
         extractRequestMeta(req),
       );
-      setRefreshTokenCookie(res, response.tokens.refreshToken, refreshExpiresAt, isProduction);
+      setRefreshTokenCookie(
+        res,
+        response.tokens.refreshToken,
+        refreshExpiresAt,
+        isProduction,
+        cookieSameSite,
+      );
       const payload: ApiResponse<AuthResponse> = {
         success: true,
         data: response,
@@ -89,7 +97,13 @@ export function createAuthRouter(
     try {
       const body = loginSchema.parse(req.body);
       const { response, refreshExpiresAt } = await authService.login(body, extractRequestMeta(req));
-      setRefreshTokenCookie(res, response.tokens.refreshToken, refreshExpiresAt, isProduction);
+      setRefreshTokenCookie(
+        res,
+        response.tokens.refreshToken,
+        refreshExpiresAt,
+        isProduction,
+        cookieSameSite,
+      );
       const payload: ApiResponse<AuthResponse> = {
         success: true,
         data: response,
@@ -117,7 +131,13 @@ export function createAuthRouter(
         token,
         extractRequestMeta(req),
       );
-      setRefreshTokenCookie(res, response.tokens.refreshToken, refreshExpiresAt, isProduction);
+      setRefreshTokenCookie(
+        res,
+        response.tokens.refreshToken,
+        refreshExpiresAt,
+        isProduction,
+        cookieSameSite,
+      );
       const payload: ApiResponse<AuthResponse> = {
         success: true,
         data: response,
@@ -134,7 +154,7 @@ export function createAuthRouter(
       const body = refreshSchema.parse(req.body ?? {});
       const token = body.refreshToken ?? getRefreshTokenFromCookie(req);
       await authService.logout(token, req.auth?.userId ?? null, extractRequestMeta(req));
-      clearRefreshTokenCookie(res, isProduction);
+      clearRefreshTokenCookie(res, isProduction, cookieSameSite);
       const payload: ApiResponse<{ loggedOut: true }> = {
         success: true,
         data: { loggedOut: true },
@@ -174,7 +194,7 @@ export function createAuthRouter(
         body,
         extractRequestMeta(req),
       );
-      clearRefreshTokenCookie(res, isProduction);
+      clearRefreshTokenCookie(res, isProduction, cookieSameSite);
       const payload: ApiResponse<typeof result> = {
         success: true,
         data: result,
@@ -192,7 +212,7 @@ export function createAuthRouter(
         throw new HttpError(HTTP_STATUS.UNAUTHORIZED, 'UNAUTHORIZED', 'Authentication required.');
       }
       const result = await authService.logoutAll(req.auth.userId, extractRequestMeta(req));
-      clearRefreshTokenCookie(res, isProduction);
+      clearRefreshTokenCookie(res, isProduction, cookieSameSite);
       const payload: ApiResponse<typeof result> = {
         success: true,
         data: result,
@@ -217,7 +237,7 @@ export function createAuthRouter(
         extractRequestMeta(req),
       );
       onAccountDeleted?.(userId);
-      clearRefreshTokenCookie(res, isProduction);
+      clearRefreshTokenCookie(res, isProduction, cookieSameSite);
       const payload: ApiResponse<typeof result> = {
         success: true,
         data: result,

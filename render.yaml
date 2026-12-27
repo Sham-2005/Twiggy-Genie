@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: twiggy-genie-x-api
+    runtime: node
+    plan: starter
+    buildCommand: pnpm install --frozen-lockfile && pnpm db:generate && pnpm --filter @twiggy/database build && pnpm build:packages && pnpm build:api
+    startCommand: pnpm --filter @twiggy/api start
+    healthCheckPath: /health/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 22.18.0
+      - key: API_HOST
+        value: 0.0.0.0
+      - key: LOG_LEVEL
+        value: info
+      - key: CORS_ORIGIN
+        sync: false
+      - key: COOKIE_SAME_SITE
+        value: none
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: AI_PROVIDER
+        value: gemini
+      - key: AI_MODEL
+        value: gemini-2.0-flash
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: WEATHER_PROVIDER
+        value: open_meteo
+      - key: SLOW_REQUEST_THRESHOLD_MS
+        value: 1500
+      - key: SHUTDOWN_TIMEOUT_MS
+        value: 10000

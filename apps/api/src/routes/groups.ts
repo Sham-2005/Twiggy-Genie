@@ -43,7 +43,7 @@ const updateItemSchema = z
 
 const previewSchema = z
   .object({
-    addressId: z.string().uuid(),
+    addressId: z.uuid(),
     couponCode: z.string().trim().min(2).max(32).optional(),
     paymentMethod: z.enum(['COD', 'ONLINE_PLACEHOLDER']).default('COD'),
   })

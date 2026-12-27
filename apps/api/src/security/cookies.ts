@@ -25,26 +25,42 @@ export function getRefreshTokenFromCookie(req: Request): string | undefined {
   return parseCookies(req.headers.cookie).get(REFRESH_COOKIE_NAME);
 }
 
+export type CookieSameSite = 'lax' | 'strict' | 'none';
+
+export function resolveCookieSameSite(
+  isProduction: boolean,
+  override?: CookieSameSite,
+): CookieSameSite {
+  return override ?? (isProduction ? 'none' : 'lax');
+}
+
 export function setRefreshTokenCookie(
   res: Response,
   token: string,
   expiresAt: Date,
   isProduction: boolean,
+  sameSiteOverride?: CookieSameSite,
 ): void {
+  const sameSite = resolveCookieSameSite(isProduction, sameSiteOverride);
   res.cookie(REFRESH_COOKIE_NAME, token, {
     httpOnly: true,
-    secure: isProduction,
-    sameSite: 'lax',
+    secure: isProduction || sameSite === 'none',
+    sameSite,
     path: '/api/v1/auth',
     expires: expiresAt,
   });
 }
 
-export function clearRefreshTokenCookie(res: Response, isProduction: boolean): void {
+export function clearRefreshTokenCookie(
+  res: Response,
+  isProduction: boolean,
+  sameSiteOverride?: CookieSameSite,
+): void {
+  const sameSite = resolveCookieSameSite(isProduction, sameSiteOverride);
   res.clearCookie(REFRESH_COOKIE_NAME, {
     httpOnly: true,
-    secure: isProduction,
-    sameSite: 'lax',
+    secure: isProduction || sameSite === 'none',
+    sameSite,
     path: '/api/v1/auth',
   });
 }

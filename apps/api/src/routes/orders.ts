@@ -15,7 +15,7 @@ import { extractRequestMeta } from './request-meta.js';
 
 const previewSchema = z
   .object({
-    addressId: z.string().uuid(),
+    addressId: z.uuid(),
     couponCode: z.string().trim().min(1).max(40).optional(),
     paymentMethod: z.enum(['COD', 'ONLINE_PLACEHOLDER']).default('COD'),
   })
@@ -77,7 +77,7 @@ const createCouponSchema = z
     maxDiscountPaise: z.number().int().min(1).max(10_000_000).nullable().optional(),
     maxTotalUses: z.number().int().min(1).max(1_000_000).nullable().optional(),
     maxUsesPerUser: z.number().int().min(1).max(1000).default(1),
-    expiresAt: z.string().datetime().nullable().optional(),
+    expiresAt: z.iso.datetime().nullable().optional(),
     isActive: z.boolean().default(true),
   })
   .strict();
@@ -211,7 +211,7 @@ export function createOrdersRouter(
 
   router.get('/:orderId', async (req, res, next) => {
     try {
-      const orderId = z.string().uuid().parse(req.params.orderId);
+      const orderId = z.uuid().parse(req.params.orderId);
       const order = await service.getOrder(requireUserId(req.auth?.userId), orderId);
       const payload: ApiResponse<OrderDto> = {
         success: true,
@@ -226,7 +226,7 @@ export function createOrdersRouter(
 
   router.get('/:orderId/track', async (req, res, next) => {
     try {
-      const orderId = z.string().uuid().parse(req.params.orderId);
+      const orderId = z.uuid().parse(req.params.orderId);
       const tracking = await service.trackOrder(requireUserId(req.auth?.userId), orderId);
       const payload: ApiResponse<OrderTrackingDto> = {
         success: true,
@@ -241,7 +241,7 @@ export function createOrdersRouter(
 
   router.post('/:orderId/cancel', async (req, res, next) => {
     try {
-      const orderId = z.string().uuid().parse(req.params.orderId);
+      const orderId = z.uuid().parse(req.params.orderId);
       const { reason } = cancelOrderSchema.parse(req.body);
       const order = await service.cancelOrder(
         requireUserId(req.auth?.userId),
@@ -272,7 +272,7 @@ export function createAdminOrdersRouter(
 
   router.patch('/orders/:orderId/status', async (req, res, next) => {
     try {
-      const orderId = z.string().uuid().parse(req.params.orderId);
+      const orderId = z.uuid().parse(req.params.orderId);
       const body = adminStatusSchema.parse(req.body);
       const order = await service.adminUpdateOrderStatus(
         requireUserId(req.auth?.userId),

@@ -12,7 +12,7 @@ import type {
 const chatSchema = z
   .object({
     message: z.string().trim().min(1).max(2000),
-    conversationId: z.string().uuid().optional(),
+    conversationId: z.uuid().optional(),
     preferredLanguage: z.enum(['auto', 'en', 'hi', 'hinglish']).optional(),
   })
   .strict();
@@ -109,7 +109,7 @@ export function createGenieRouter(genieService: GenieService, requireAuth: Reque
 
   router.get('/conversations/:conversationId', async (req, res, next) => {
     try {
-      const conversationId = z.string().uuid().parse(req.params.conversationId);
+      const conversationId = z.uuid().parse(req.params.conversationId);
       const detail = await genieService.getConversation(
         requireUserId(req.auth?.userId),
         conversationId,
@@ -127,7 +127,7 @@ export function createGenieRouter(genieService: GenieService, requireAuth: Reque
 
   router.delete('/conversations/:conversationId', async (req, res, next) => {
     try {
-      const conversationId = z.string().uuid().parse(req.params.conversationId);
+      const conversationId = z.uuid().parse(req.params.conversationId);
       await genieService.deleteConversation(requireUserId(req.auth?.userId), conversationId);
       const payload: ApiResponse<{ deleted: true }> = {
         success: true,

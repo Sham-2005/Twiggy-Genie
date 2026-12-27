@@ -75,7 +75,7 @@ export function createCartRouter(cartService: CartService, requireAuth: RequestH
 
   router.patch('/items/:itemId', async (req, res, next) => {
     try {
-      const itemId = z.string().uuid().parse(req.params.itemId);
+      const itemId = z.uuid().parse(req.params.itemId);
       const body = updateItemSchema.parse(req.body);
       const input: { quantity: number; notes?: string | null } = { quantity: body.quantity };
       if (body.notes !== undefined) input.notes = body.notes;
@@ -94,7 +94,7 @@ export function createCartRouter(cartService: CartService, requireAuth: RequestH
 
   router.delete('/items/:itemId', async (req, res, next) => {
     try {
-      const itemId = z.string().uuid().parse(req.params.itemId);
+      const itemId = z.uuid().parse(req.params.itemId);
       const cart = await cartService.removeItem(requireUserId(req.auth?.userId), itemId);
       const payload: ApiResponse<CartDto> = {
         success: true,

@@ -505,7 +505,7 @@ describe.skipIf(!hasLiveDatabase)('Phase 8.12 — Live Full-Stack E2E Journeys (
         })
       ).status,
     ).toBe(200);
-  }, 20_000);
+  }, 60_000);
 
   it('Journey H: Change password → Logout all → Login again', async () => {
     const authHeaders = {

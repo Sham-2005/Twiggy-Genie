@@ -2,6 +2,10 @@ import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { assertAuthEnvConfigured, loadEnv } from '../../apps/api/src/config/env.js';
 import {
+  resolveCookieSameSite,
+  setRefreshTokenCookie,
+} from '../../apps/api/src/security/cookies.js';
+import {
   signAccessToken,
   signRefreshToken,
   verifyAccessToken,
@@ -90,5 +94,24 @@ describe('Environment validation for auth secrets', () => {
       JWT_REFRESH_SECRET: sameSecret,
     });
     expect(() => assertAuthEnvConfigured(env)).toThrow(/distinct values/);
+  });
+
+  it('supports platform PORT injection and safe cross-origin refresh cookie defaults', () => {
+    const prodEnv = loadEnv({ NODE_ENV: 'production', PORT: '10000' });
+    expect(prodEnv.PORT).toBe(10000);
+    expect(resolveCookieSameSite(false)).toBe('lax');
+    expect(resolveCookieSameSite(true)).toBe('none');
+    expect(resolveCookieSameSite(true, 'lax')).toBe('lax');
+
+    let capturedOptions: Record<string, unknown> | undefined;
+    const mockRes = {
+      cookie(_name: string, _val: string, opts: Record<string, unknown>) {
+        capturedOptions = opts;
+      },
+    };
+    setRefreshTokenCookie(mockRes as never, 'tok', new Date(Date.now() + 60_000), true);
+    expect(capturedOptions?.httpOnly).toBe(true);
+    expect(capturedOptions?.sameSite).toBe('none');
+    expect(capturedOptions?.secure).toBe(true);
   });
 });

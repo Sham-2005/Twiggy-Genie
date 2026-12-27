@@ -1,0 +1,14 @@
+title = "Twiggy Genie X — Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Exclude local env files, installed dependencies, build outputs, and git metadata"
+paths = [
+  '''^\.env$''',
+  '''^\.env\.local$''',
+  '''(^|[/\\])node_modules([/\\]|$)''',
+  '''(^|[/\\])dist([/\\]|$)''',
+  '''(^|[/\\])\.git([/\\]|$)''',
+]

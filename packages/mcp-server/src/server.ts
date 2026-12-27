@@ -36,7 +36,7 @@ const safeIdSchema = z
   .max(64)
   .regex(/^[A-Za-z0-9_-]+$/);
 
-const uuidSchema = z.string().uuid();
+const uuidSchema = z.uuid();
 
 function okResult(data: Record<string, unknown>): CallToolResult {
   return {

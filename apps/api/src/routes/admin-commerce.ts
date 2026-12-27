@@ -49,7 +49,7 @@ const createRestaurantSchema = z
       .default('10:00-23:00'),
     isOpen: z.boolean().default(true),
     priceBand: z.number().int().min(1).max(4).default(2),
-    categoryId: z.string().uuid().nullable().optional(),
+    categoryId: z.uuid().nullable().optional(),
     hours: z.array(hourSchema).max(7).optional(),
   })
   .strict();
@@ -70,10 +70,10 @@ const createDishSchema = z
   .object({
     id: safeIdParamSchema,
     restaurantId: safeIdParamSchema,
-    categoryId: z.string().uuid().nullable().optional(),
+    categoryId: z.uuid().nullable().optional(),
     name: z.string().trim().min(1).max(160),
     description: z.string().trim().max(1000).nullable().optional(),
-    imageUrl: z.string().url().max(500).nullable().optional(),
+    imageUrl: z.url().max(500).nullable().optional(),
     vegType: z.enum(['VEG', 'EGG', 'NONVEG']),
     jainFriendly: z.boolean().default(false),
     spiceLevel: z.number().int().min(0).max(5),
@@ -374,7 +374,7 @@ export function createAdminCommerceRouter(
 
   router.patch('/categories/:categoryId', async (req, res, next) => {
     try {
-      const categoryId = z.string().uuid().parse(req.params.categoryId);
+      const categoryId = z.uuid().parse(req.params.categoryId);
       const parsed = updateCategorySchema.parse(req.body);
       const input: UpdateCategoryInput = {};
       if (parsed.slug !== undefined) input.slug = parsed.slug;
@@ -400,7 +400,7 @@ export function createAdminCommerceRouter(
 
   router.delete('/categories/:categoryId', async (req, res, next) => {
     try {
-      const categoryId = z.string().uuid().parse(req.params.categoryId);
+      const categoryId = z.uuid().parse(req.params.categoryId);
       await adminService.deleteCategory(
         requireActorId(req.auth?.userId),
         categoryId,

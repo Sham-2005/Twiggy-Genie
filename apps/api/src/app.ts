@@ -125,6 +125,9 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   const app = express();
 
   app.disable('x-powered-by');
+  if (env.NODE_ENV === 'production') {
+    app.set('trust proxy', 1);
+  }
   app.use(helmet());
 
   const allowedOrigins = env.CORS_ORIGIN.split(',')
@@ -135,6 +138,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     cors({
       origin: allowedOrigins,
       credentials: true,
+      exposedHeaders: ['mcp-session-id', 'x-request-id', 'x-correlation-id', 'retry-after'],
     }),
   );
 
@@ -206,10 +210,16 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     app.use(
       `${API_BASE_PATH}/auth`,
       authLimiter,
-      createAuthRouter(authService, requireAuth, isProduction, (userId) => {
-        deps.recommendationService?.invalidateUserCache(userId);
-        deps.analyticsService?.invalidateUserCache(userId);
-      }),
+      createAuthRouter(
+        authService,
+        requireAuth,
+        isProduction,
+        (userId) => {
+          deps.recommendationService?.invalidateUserCache(userId);
+          deps.analyticsService?.invalidateUserCache(userId);
+        },
+        env.COOKIE_SAME_SITE,
+      ),
     );
     app.use(
       `${API_BASE_PATH}/users`,

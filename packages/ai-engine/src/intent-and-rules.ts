@@ -63,8 +63,8 @@ export const genieEntitiesSchema = z.object({
       'food_preferences',
     ])
     .optional(),
-  orderId: z.string().uuid().optional(),
-  addressId: z.string().uuid().optional(),
+  orderId: z.uuid().optional(),
+  addressId: z.uuid().optional(),
   confirmationId: z.string().optional(),
   couponCode: z.string().optional(),
   replaceCart: z.boolean().optional(),
@@ -472,7 +472,9 @@ export function extractEntities(text: string): GenieEntities {
   } else {
     let matchedQty: number | undefined;
     for (const [word, num] of WORD_NUMBERS) {
-      if (new RegExp(`\\b(?:add|order|get|want|buy)\\s+${word}\\b`, 'i').test(text)) {
+      if (
+        new RegExp(`\\b(?:add|order|get|want|buy|for|make\\s+it)\\s+${word}\\b`, 'i').test(text)
+      ) {
         matchedQty = num;
         break;
       }
@@ -746,9 +748,10 @@ export function classifyIntentDeterministic(
     };
   }
 
-  // Contextual reference ("add two of those" / "do wo add karo")
+  // Contextual reference ("add two of those" / "make it two" / "do wo add karo")
   if (
     /\b(?:add|order|get)\s+(?:one|two|three|\d+)\s+of\s+(?:those|them|that|these)\b/i.test(text) ||
+    /^(?:make\s+it|give\s+me)\s+(?:one|two|three|four|five|\d+)\s*[.!?]*$/i.test(text) ||
     /\b(?:ek|do|teen|\d+)\s+(?:wo|unmein\s+se)\s+(?:add|daal|daalo)\b/i.test(text)
   ) {
     if (!context.lastDishIds || context.lastDishIds.length === 0) {
@@ -1012,6 +1015,11 @@ export function classifyIntentDeterministic(
   // Dish search vs Restaurant search
   if (
     entities.dish ||
+    entities.dietaryPreference ||
+    entities.budget !== undefined ||
+    entities.spiceLevel !== undefined ||
+    entities.maxDeliveryMinutes !== undefined ||
+    (entities.allergens && entities.allergens.length > 0) ||
     /\b(?:dish|dishes|food|lunch|dinner|breakfast|meal|khana|khaana|biryani|dosa|paneer|curry|upma|idli|vada)\b/i.test(
       text,
     ) ||

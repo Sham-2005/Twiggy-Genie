@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const loginSchema = z.object({
-  email: z.string().trim().email('Enter a valid email address.').max(254),
+  email: z.email('Enter a valid email address.').max(254),
   password: z.string().min(1, 'Password is required.').max(128),
 });
 
@@ -14,19 +14,19 @@ export const registerSchema = z
       .trim()
       .min(2, 'Enter your full name.')
       .max(120, 'Name must not exceed 120 characters.'),
-    email: z.string().trim().email('Enter a valid email address.').max(254),
+    email: z.email('Enter a valid email address.').max(254),
     password: z
       .string()
       .min(8, 'Password must be at least 8 characters long.')
       .max(128, 'Password must not exceed 128 characters.'),
     confirmPassword: z.string().min(1, 'Please confirm your password.'),
     termsAccepted: z.boolean().refine((val) => val, {
-      message: 'Please acknowledge the terms and allergen disclaimer to continue.',
+      error: 'Please acknowledge the terms and allergen disclaimer to continue.',
     }),
   })
   .refine((data) => data.password === data.confirmPassword, {
     path: ['confirmPassword'],
-    message: 'Passwords do not match.',
+    error: 'Passwords do not match.',
   });
 
 export type RegisterFormValues = z.infer<typeof registerSchema>;
@@ -92,7 +92,7 @@ export const addressFormSchema = z.object({
         const n = Number(val);
         return Number.isFinite(n) && n >= -90 && n <= 90;
       },
-      { message: 'Latitude must be between -90 and 90.' },
+      { error: 'Latitude must be between -90 and 90.' },
     ),
   lng: z
     .string()
@@ -104,7 +104,7 @@ export const addressFormSchema = z.object({
         const n = Number(val);
         return Number.isFinite(n) && n >= -180 && n <= 180;
       },
-      { message: 'Longitude must be between -180 and 180.' },
+      { error: 'Longitude must be between -180 and 180.' },
     ),
   isDefault: z.boolean(),
 });
@@ -119,7 +119,7 @@ export const profileDetailsSchema = z
       .trim()
       .optional()
       .refine((val) => !val || (val.length >= 6 && val.length <= 20), {
-        message: 'Phone must be between 6 and 20 characters.',
+        error: 'Phone must be between 6 and 20 characters.',
       }),
     preferredCity: z.string().trim().max(80).optional(),
     budgetMin: z
@@ -132,7 +132,7 @@ export const profileDetailsSchema = z
           const n = Number(val);
           return Number.isInteger(n) && n >= 0 && n <= 100_000;
         },
-        { message: 'Enter a whole number between 0 and 100,000.' },
+        { error: 'Enter a whole number between 0 and 100,000.' },
       ),
     budgetMax: z
       .string()
@@ -144,7 +144,7 @@ export const profileDetailsSchema = z
           const n = Number(val);
           return Number.isInteger(n) && n >= 0 && n <= 100_000;
         },
-        { message: 'Enter a whole number between 0 and 100,000.' },
+        { error: 'Enter a whole number between 0 and 100,000.' },
       ),
   })
   .refine(
@@ -154,7 +154,7 @@ export const profileDetailsSchema = z
     },
     {
       path: ['budgetMax'],
-      message: 'Maximum budget must be at least the minimum budget.',
+      error: 'Maximum budget must be at least the minimum budget.',
     },
   );
 
@@ -171,11 +171,11 @@ export const changePasswordSchema = z
   })
   .refine((data) => data.newPassword === data.confirmNewPassword, {
     path: ['confirmNewPassword'],
-    message: 'Passwords do not match.',
+    error: 'Passwords do not match.',
   })
   .refine((data) => data.newPassword !== data.currentPassword, {
     path: ['newPassword'],
-    message: 'New password must be different from your current password.',
+    error: 'New password must be different from your current password.',
   });
 
 export type ChangePasswordFormValues = z.infer<typeof changePasswordSchema>;
@@ -185,7 +185,7 @@ export const deleteAccountSchema = z.object({
   confirmation: z
     .string()
     .trim()
-    .refine((val): boolean => val === 'DELETE', { message: 'Type DELETE exactly to confirm.' }),
+    .refine((val): boolean => val === 'DELETE', { error: 'Type DELETE exactly to confirm.' }),
 });
 
 export type DeleteAccountFormValues = z.infer<typeof deleteAccountSchema>;

@@ -69,7 +69,7 @@ export function createNotificationsRouter(
 
   router.patch('/:notificationId/read', async (req, res, next) => {
     try {
-      const notificationId = z.string().uuid().parse(req.params.notificationId);
+      const notificationId = z.uuid().parse(req.params.notificationId);
       const updated = await service.markRead(requireUserId(req.auth?.userId), notificationId);
       const payload: ApiResponse<NotificationDto> = {
         success: true,
@@ -98,7 +98,7 @@ export function createNotificationsRouter(
 
   router.delete('/:notificationId', async (req, res, next) => {
     try {
-      const notificationId = z.string().uuid().parse(req.params.notificationId);
+      const notificationId = z.uuid().parse(req.params.notificationId);
       const result = await service.deleteNotification(
         requireUserId(req.auth?.userId),
         notificationId,

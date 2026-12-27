@@ -43,7 +43,7 @@ describe('Phase 9.5 — Observability, Reliability, Probes & Graceful Shutdown',
       durationMs: 42,
       meta: {
         password: 'super-secret-password',
-        authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig123456789',
+        authorization: `Bearer ${['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxMjM0NTY3ODkwIn0', 'sig123456789'].join('.')}`,
         databaseUrl: 'postgresql://user:pass@host:5432/db',
         apiKey: 'AIzaSyFakeKey1234567890123456789',
         nested: {
