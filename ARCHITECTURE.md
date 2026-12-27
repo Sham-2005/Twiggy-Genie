@@ -1,205 +1,353 @@
 # Twiggy Genie X — System Architecture
 
-> Comprehensive architectural reference for **Twiggy Genie X** (Round-2 compliance edition). For focused operational details, see [docs/API.md](docs/API.md), [docs/MCP.md](docs/MCP.md), [docs/SECURITY.md](docs/SECURITY.md), and [docs/OBSERVABILITY_AND_RELIABILITY.md](docs/OBSERVABILITY_AND_RELIABILITY.md).
+> Complete architectural reference for **Twiggy Genie X** aligned with the real implementation in `apps/web`, `apps/api`, `packages/*`, and `database/prisma/schema.prisma`.
 
 ---
 
-## 1. High-Level System Architecture
+## A. High-Level System Architecture
 
 ```mermaid
 flowchart LR
-  Browser["User Browser (React 19 + Vite 6)\nhttps://twiggy-genie-liart-eta.vercel.app"]
-  McpClient["External MCP Client / Evaluator\n(Streamable HTTP)"]
-  Api["Express 5 API + MCP Server\nhttps://twiggy-genie-mb3w.onrender.com"]
-  EvalRoute["POST /api/eval/token\n(Isolated CUSTOMER provisioning)"]
-  Mcp["Remote MCP Router\n(/mcp — 13 typed tools)"]
+  User["User Browser\nReact 19 + Vite 6\n(twiggy-genie-liart-eta.vercel.app)"]
+  Evaluator["Evaluator / MCP Client\n(Streamable HTTP)"]
+  Api["Express 5 API Server\n(twiggy-genie-mb3w.onrender.com)"]
+  EvalToken["POST /api/eval/token\n(Isolated CUSTOMER provisioning)"]
+  McpRouter["Remote MCP Router\n/mcp (13 typed tools)"]
   Genie["Hybrid AI Genie\n(@twiggy/ai-engine)"]
   Rec["Recommendation Engine\n(@twiggy/recommendation-engine)"]
+  Services["Shared Backend Services\n(Auth, User, Commerce, Cart,\nCheckoutOrder, Group, Analytics)"]
   Db["Supabase PostgreSQL\n(Prisma 6 ORM)"]
   Gemini["Google Gemini API\n(optional, server-only)"]
   Meteo["Open-Meteo Weather\n(optional, key-less)"]
 
-  Browser -->|"HTTPS JSON / SSE + Bearer JWT + HttpOnly Cookie"| Api
-  McpClient -->|"POST /api/eval/token"| EvalRoute
-  EvalRoute -->|"HS256 Access JWT"| McpClient
-  McpClient -->|"Bearer JWT + mcp-session-id"| Mcp
-  Api --> Mcp
+  User -->|"HTTPS JSON / SSE + Bearer JWT\n+ HttpOnly Refresh Cookie"| Api
+  Evaluator -->|"POST /api/eval/token"| EvalToken
+  EvalToken -->|"HS256 Access JWT"| Evaluator
+  Evaluator -->|"Bearer JWT + mcp-session-id"| McpRouter
+  Api --> McpRouter
   Api --> Genie
   Api --> Rec
-  Genie -->|"Shared Service Adapter (no duplicated logic)"| Mcp
+  Api --> Services
+  McpRouter -->|"createMcpServiceAdapter"| Services
+  Genie -->|"Shared Tool Adapter"| Services
   Genie -.->|"Fact-grounded polish only"| Gemini
   Rec -.->|"0.1° rounded coords, 30m TTL"| Meteo
-  Api -->|"Parameterized Prisma queries"| Db
+  Services -->|"Parameterized Prisma queries"| Db
 ```
 
-All core business logic resides in reusable backend services inside `apps/api/src/services/`, called uniformly by REST routes (`/api/v1/*`), the Remote MCP server (`/mcp`), the Hybrid AI Genie (`@twiggy/ai-engine`), and the evaluation token endpoint (`/api/eval/token`).
-
-### Monorepo Workspace Layout
-
-| Workspace                        | Responsibility                                                                                                                                                                                 |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/web`                       | React 19, Vite 6, Tailwind CSS v4, React Router 7, Zustand, TanStack Query, Leaflet maps, Web Speech voice UI, analytics dashboard                                                             |
-| `apps/api`                       | Express 5 REST API, auth/JWT/RBAC, commerce/cart/checkout/order/group/analytics/favorites/notifications services, `/api/eval/token`, `/mcp`, structured logging, `/metrics`, graceful shutdown |
-| `packages/shared`                | Shared DTOs, constants (`API_BASE_PATH`), pagination/error envelopes, `Result` helpers                                                                                                         |
-| `packages/ai-engine`             | Prompt-injection defense, EN/HI/Hinglish language detector, deterministic NLU, grounding validator, provider-independent LLM interface (`GeminiAiProvider`, `NullAiProvider`)                  |
-| `packages/mcp-server`            | `@modelcontextprotocol/sdk@1.32.3` server registering 13 typed tools, Zod schemas, catalog text sanitization, untrusted-data framing                                                           |
-| `packages/recommendation-engine` | Safety-first dietary/allergen filters, hybrid weighted scoring, recency decay, meal-slot/season/weather context scoring, deterministic confidence                                              |
-| `database`                       | Prisma 6 schema, migrations `0001_init`–`0007_group_orders`, idempotent official dataset seed (`120` restaurants, `3,000` dishes, `840` operating-hour rows)                                   |
+All commerce, safety, pricing, and isolation rules live once inside `apps/api/src/services/`. REST routes (`/api/v1/*`), Remote MCP (`/mcp`), the AI Genie (`@twiggy/ai-engine`), and `POST /api/eval/token` reuse those exact services without duplicating business logic.
 
 ---
 
-## 2. Frontend / Backend Communication
+## B. Database ER Diagram (Normalized Prisma Schema)
 
-- **Hosting boundary:** React SPA on Vercel (`https://twiggy-genie-liart-eta.vercel.app`) communicates with Express API on Render (`https://twiggy-genie-mb3w.onrender.com`) strictly over HTTPS.
-- **Configuration:** Frontend reads `VITE_API_BASE_URL` (`https://twiggy-genie-mb3w.onrender.com/api/v1`); backend allows only origins configured in `CORS_ORIGIN` with `credentials: true` and `exposedHeaders: ['mcp-session-id', 'x-request-id', 'x-correlation-id', 'retry-after']`.
-- **State & transport:**
-  - Short-lived HS256 **access tokens** live strictly in browser memory (never `localStorage`).
-  - Long-lived **refresh tokens** ride in `HttpOnly; Secure; SameSite=None; Path=/api/v1/auth` cookies.
-  - AI Genie uses **Server-Sent Events (`POST /api/v1/genie/chat/stream`)** emitting `meta`, `intent`, `tool_start`, `tool_end`, `delta`, `error`, and `done`.
-  - TanStack Query handles cache invalidation with safe read-only retries (`mutations: retry 0`).
-  - Reverse proxy awareness: `app.set('trust proxy', 1)` in production keeps client IP rate limiting accurate behind Render's TLS terminator.
+Mirrors `database/prisma/schema.prisma` (migrations `0001_init` through `0007_group_orders`):
+
+```mermaid
+erDiagram
+  User ||--o| UserProfile : has
+  User ||--o{ Address : owns
+  User ||--o{ RefreshToken : holds
+  User ||--o{ Cart : owns
+  User ||--o{ Order : places
+  User ||--o{ Conversation : starts
+  User ||--o{ Notification : receives
+  User ||--o{ AuditLog : triggers
+  User ||--o{ FavoriteDish : saves
+  User ||--o{ FavoriteRestaurant : saves
+  User ||--o{ GroupOrder : hosts
+  User ||--o{ GroupOrderMember : joins
+  User ||--o{ GroupOrderItem : adds
+  User ||--o{ CheckoutConfirmation : owns
+  User ||--o{ CouponRedemption : redeems
+
+  UserProfile ||--o{ UserDietaryPreference : declares
+  DietaryPreference ||--o{ UserDietaryPreference : defines
+  UserProfile ||--o{ UserAllergy : declares
+  Allergy ||--o{ UserAllergy : defines
+
+  FoodCategory ||--o{ Restaurant : categorizes
+  FoodCategory ||--o{ Dish : categorizes
+  Restaurant ||--o{ RestaurantHour : schedules
+  Restaurant ||--o{ Dish : serves
+  Dish ||--o{ DishIngredient : lists
+  Dish ||--o{ DishAllergen : contains
+  Allergy ||--o{ DishAllergen : tags
+
+  Cart ||--o{ CartItem : contains
+  Dish ||--o{ CartItem : references
+  Cart ||--o{ CheckoutConfirmation : previews
+
+  Order ||--o{ OrderItem : includes
+  Dish ||--o{ OrderItem : snapshots
+  Order ||--o{ OrderStatusHistory : tracks
+  Order ||--o| OrderConfirmation : confirms
+  Order ||--o| CheckoutConfirmation : redeemed_by
+  Order ||--o| Payment : records
+  Order ||--o| CouponRedemption : applies
+  Coupon ||--o{ CouponRedemption : tracks
+
+  Conversation ||--o{ Message : contains
+  GroupOrder ||--o{ GroupOrderMember : enrolls
+  GroupOrder ||--o{ GroupOrderItem : aggregates
+  GroupOrder }o--|| Restaurant : targets
+  GroupOrder }o--o| Order : converts_to
+```
+
+Official dataset integrity: `restaurants` (`R001`–`R120`), `dishes` (`D0001`–`D3000`), and `restaurant_hours` (`840` rows, 7 days × 120 restaurants) preserve original identifiers verbatim.
 
 ---
 
-## 3. Supabase / PostgreSQL / Prisma Architecture
-
-- **Provider:** Supabase PostgreSQL accessed via **Prisma 6 ORM** (`@twiggy/database`).
-- **Dual connection strings:**
-  - `DATABASE_URL`: Supabase transaction pooler URI (`pgbouncer=true&sslmode=require`) for runtime API traffic.
-  - `DIRECT_URL`: Direct/session URI used exclusively by Prisma CLI migrations (`pnpm db:migrate:deploy`).
-- **Schema & migrations:** Normalized models covering users, profiles, addresses, dietary preferences, allergies, restaurants, operating hours, categories, dishes, ingredients, allergens, carts, orders, order status history, checkout confirmations, coupons, conversations, messages, group orders, favorites, notifications, refresh tokens, and audit logs across **7 migrations** (`0001_init` through `0007_group_orders`).
-- **Dataset integrity:** Official `twiggy_genie_v1` dataset preserves original IDs (`R001`–`R120`, `D0001`–`D3000`, `840` weekly operating-hour records) and is seeded idempotently with zero duplication.
-- **Security:** Every query is parameterized through Prisma; every user-owned table filters explicitly by authenticated `userId`.
-
----
-
-## 4. JWT Authentication & Evaluation Token Flow
-
-- **Password hashing:** `bcryptjs` (cost factor `12`, unique per-user salt).
-- **Separate signing keys:** Distinct HS256 secrets for `JWT_ACCESS_SECRET` (default TTL `15m`) and `JWT_REFRESH_SECRET` (default TTL `7d`), validated against `issuer` (`twiggy-genie-x`), `audience` (`twiggy-genie-x-api`), `typ`, `sub`, `email`, `role`, `jti`, and `exp`.
-- **Refresh rotation & reuse detection:** Raw refresh tokens are never stored; SHA-256 digests are persisted in PostgreSQL, rotated on every refresh, and if a revoked token is replayed, **all** active refresh tokens for that user are revoked and audited (`AUTH_REFRESH_REUSE_DETECTED`).
-- **Immediate revocation on deactivation:** `requireAuth` checks live `user.isActive` in PostgreSQL on every request, so deleted/anonymized accounts are rejected immediately with `401`.
-- **Role-based access control:** Public registration always assigns `CUSTOMER`. Operational endpoints (`/metrics`, `/api/v1/admin/*`) enforce `requireRole('ADMIN')`.
-- **Evaluator token endpoint (`POST /api/eval/token`):**
-  - Strictly validated with Zod (`veg | jain | eggetarian | nonveg`, catalog-verified `allergens`, validated `city`, positive integer `budget`, `.strict()` rejects extra fields such as `role`).
-  - Pre-validates diet (`eggetarian → egg`) and allergen codes before inserting any DB row.
-  - Provisions a fresh isolated `CUSTOMER` account (`eval+<uuid>@eval.twiggy.local`, high-entropy random password never returned, allergies stored as `SEVERE`), records `EVAL_TOKEN_ISSUED` in `audit_logs`, and **never mints, sets, or returns refresh tokens**.
-  - Protected by its own dedicated rate limiter (`eval_token`, `30 / 60s` per IP) and returns exact contract `{ "token": "<access-token>" }`.
-
----
-
-## 5. Remote MCP Streamable HTTP Flow (`/mcp`)
+## C. Authentication and Authorization Flow
 
 ```mermaid
 sequenceDiagram
-  participant C as MCP Client
-  participant R as Express /mcp Router
+  participant Client as Browser / API Client
+  participant Auth as /api/v1/auth & /api/eval
+  participant Mw as requireAuth & requireRole
+  participant DB as Supabase PostgreSQL
+
+  Client->>Auth: POST /api/v1/auth/register or /login
+  Auth->>DB: Verify bcryptjs (cost 12) / create CUSTOMER
+  Auth->>DB: Persist SHA-256 refresh token digest
+  Auth-->>Client: Access JWT (15m, memory) + HttpOnly Secure SameSite=None Cookie
+
+  Note over Client,Auth: Evaluator isolation path (zero refresh token minted)
+  Client->>Auth: POST /api/eval/token { diet, allergens, city, budget }
+  Auth->>DB: Pre-validate catalog codes, create eval+<uuid>@eval.twiggy.local (CUSTOMER)
+  Auth-->>Client: 200 OK { "token": "<HS256 access JWT>" }
+
+  Client->>Mw: Protected Request (Authorization: Bearer <access JWT>)
+  Mw->>Mw: Verify HS256, issuer, audience, typ="access", exp, role
+  Mw->>DB: Check live user.isActive (immediate block after deletion)
+  Mw-->>Client: 401 if missing/invalid/deactivated; 403 if role != ADMIN on admin routes
+
+  Client->>Auth: POST /api/v1/auth/refresh
+  Auth->>DB: Lookup SHA-256 hash; if already revoked -> revoke ALL user sessions + audit
+  Auth->>DB: Rotate refresh token and issue new access JWT
+  Auth-->>Client: 200 OK (rotated tokens)
+```
+
+- Access tokens (`JWT_ACCESS_SECRET`) and refresh tokens (`JWT_REFRESH_SECRET`) use **distinct** HS256 signing secrets.
+- Public registration and `POST /api/eval/token` strictly assign `CUSTOMER` and reject extra fields such as `role` with `400`.
+- Account deletion (`POST /api/v1/auth/delete-account`) anonymizes and sets `isActive=false`, revoking all refresh tokens and blocking unexpired access tokens immediately on the next `requireAuth` check.
+
+---
+
+## D. MCP Request Lifecycle (`/mcp` — Streamable HTTP)
+
+```mermaid
+sequenceDiagram
+  participant C as MCP Client / Inspector
+  participant L as mcpLimiter (120/60s)
   participant A as requireAuth (JWT + isActive)
-  participant S as McpServer (13 tools)
+  participant R as /mcp Router
+  participant S as Per-User McpServer
   participant B as Backend Commerce Services
 
-  C->>R: POST /mcp (initialize, Bearer JWT)
-  R->>A: Verify HS256 JWT + DB isActive
+  C->>L: POST /mcp (initialize, Bearer JWT)
+  L->>A: Rate limit OK
   A-->>R: req.auth { userId, role }
-  R->>S: Create per-session McpServer bound to userId
-  R-->>C: 200 OK + mcp-session-id header
+  R->>S: Create session UUID + McpServer bound to auth.userId
+  R-->>C: 200 OK + mcp-session-id header (exposed via CORS)
+
   C->>R: POST /mcp (tools/call, Bearer JWT, mcp-session-id)
-  R->>R: Assert session.userId === req.auth.userId (else 403)
-  R->>S: Dispatch typed Zod-validated tool
-  S->>B: Call shared service with session userId (no userId arg accepted)
-  B-->>S: Authoritative DB result
-  S-->>C: JSON / SSE ToolResult + untrustedDataNotice (catalog tools)
+  R->>R: Assert session exists (else 404) & session.userId === auth.userId (else 403)
+  R->>S: Validate tool args via Zod (no userId or price params accepted)
+  S->>B: Execute service scoped strictly to session userId
+  B-->>S: Authoritative DB DTO
+  S-->>C: ToolResult + structuredContent (+ untrustedDataNotice on catalog tools)
+
   C->>R: DELETE /mcp (mcp-session-id)
-  R-->>C: 200 OK (session removed; subsequent calls return 404)
+  R-->>C: 200 OK (transport closed, session evicted; next call -> 404)
 ```
 
-All **8 mandatory tools** (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`) and **5 extended tools** (`clear_cart`, `update_cart_item`, `get_profile`, `get_order_history`, `get_recommendations`) delegate directly to existing backend services with zero duplicated business logic.
+- Idle sessions expire after **30 minutes** (`SESSION_TTL_MS`).
+- Logs record anonymized `usr_<sha256_prefix>` references, never raw emails, JWTs, or DB URLs.
 
 ---
 
-## 6. MCP Session Isolation
+## E. Genie Agent Decision Workflow
 
-- Every session is created only after `requireAuth` succeeds and stored in `Map<sessionId, ActiveMcpSession>` keyed by a `crypto.randomUUID()` session ID and bound permanently to `auth.userId`.
-- If another authenticated user attempts to reuse or close someone else's `mcp-session-id`, the router immediately logs `mcp_auth_rejected` (`SESSION_USER_MISMATCH`) with an anonymized `usr_<sha256_prefix>` reference and returns **`403 MCP_SESSION_FORBIDDEN`**.
-- **Zero client-supplied identity:** No MCP tool schema accepts `userId` or `price`.
-- Idle sessions expire automatically after **30 minutes** (`SESSION_TTL_MS`), and graceful shutdown closes all active transports cleanly.
-
----
-
-## 7. Hybrid AI Genie Agent Flow
-
-```text
-User message
-  -> Prompt-injection detector (blocks override / bypass / secret-exfil instructions)
-  -> Language detector (en / hi / hinglish, persists conversation preference)
-  -> Deterministic intent & entity extractor (diet, allergens, budget, ETA, qty, context)
-  -> Clarification check (ambiguous utterances like "something nice" / "make it two")
-  -> User profile lookup (dietary preferences, allergies, city, budget)
-  -> Shared MCP tool adapter (never invokes place_order on a single turn)
-  -> Output grounding validator (prevents false order claims & scrubs secret patterns)
-  -> Optional Gemini polish (fact-summary only; never overrides prices/order state)
-  -> SSE stream (meta / intent / tool_start / tool_end / delta / error / done)
+```mermaid
+flowchart TD
+  Msg["User Message (EN / HI / Hinglish / Voice STT)"] --> Inj["Prompt-Injection Guard\n(blocks override / bypass / secret leaks)"]
+  Inj -->|Blocked| Refuse["Localized Refusal\n(toolCalls = [])"]
+  Inj -->|Safe| Lang["Language Detector\n(en / hi / hinglish + session persistence)"]
+  Lang --> Nlu["Deterministic Intent & Entity Extractor\n(diet, allergens, budget, ETA, qty, context)"]
+  Nlu -->|Ambiguous| Clarify["Clarifying Question\n(requiresClarification = true)"]
+  Nlu -->|ANALYTICS_QUERY| LocalAnalytics["Local PostgreSQL Analytics\n(NEVER sent to external LLM)"]
+  Nlu -->|Food / Cart / Order Intent| Profile["Load User Profile\n(dietary codes + SEVERE/MOD/MILD allergies)"]
+  Profile --> AllergyGuard["Allergy Conflict Check\n(e.g. prawn + shellfish -> refuse/alt)"]
+  AllergyGuard --> McpExec["Execute Shared MCP Tool Adapter\n(never calls place_order in single turn)"]
+  McpExec --> Ground["Output Grounding Validator\n(blocks false order claims & secret leaks)"]
+  Ground --> LlmOpt{"AI_PROVIDER=gemini\n& factSummaryForLlm?"}
+  LlmOpt -->|Yes| Gemini["Gemini Fact-Summary Polish\n(12s timeout, max 2 retries)"]
+  Gemini -->|Success| Sse["Emit SSE Stream\n(meta, intent, tool_start/end, delta, done)"]
+  Gemini -->|Error / Timeout| Fallback["Deterministic Grounded Reply\n(fallbackUsed = true)"]
+  LlmOpt -->|No| Sse
+  Fallback --> Sse
 ```
 
-- **Local privacy boundary:** `ANALYTICS_QUERY` turns execute locally against persisted PostgreSQL records and **never** transmit personal spending/order analytics to Gemini.
-- **Resilient fallback:** When `AI_PROVIDER=none` or Gemini fails/times out, the engine returns grounded deterministic responses cleanly without crashing or dropping safety rules.
-
 ---
 
-## 8. Confirmation ID Security Model
+## F. Secure Checkout and Confirmation Flow
 
-Every order placement passes through `CheckoutOrderService` with server-authoritative integer-paise pricing (`rupeesToPaise`):
+```mermaid
+sequenceDiagram
+  participant U as User / MCP Client
+  participant API as Cart & CheckoutOrderService
+  participant DB as Supabase PostgreSQL
 
-1. **`preview_order` / `POST /api/v1/checkout/preview`:** Re-validates active cart, restaurant operating hours (`Asia/Kolkata`, including overnight schedules), dish availability, address ownership, coupon eligibility, and dietary/allergen warnings. Emits a cryptographically random `confirmationId` (`cfm_*`) valid for **10 minutes** (`CONFIRMATION_TTL_MS = 600_000`) with SHA-256 fingerprints bound to the cart, delivery address, and safety profile.
-2. **Invalidation on mutation:** Modifying the cart, address, or preferences marks pending confirmations `REJECTED` (`CONFIRMATION_INVALIDATED`).
-3. **High-value secondary confirmation (`> ₹2,000`):** Orders exceeding `200_000` paise set `requiresHighValueConfirmation: true` and require either `POST /api/v1/checkout/confirm` or explicit `highValueConfirmed: true` alongside `explicitConfirm: true`.
-4. **Atomic single-use claim:** `place_order` executes `tx.checkoutConfirmation.updateMany({ where: { status: 'PENDING', usedAt: null, expiresAt: { gt: now } }, data: { status: 'CONFIRMED', usedAt: now } })`. Expired previews return `410 CONFIRMATION_EXPIRED`; reused previews return `409 CONFIRMATION_ALREADY_USED`.
-5. **Idempotency:** Supplying an `idempotencyKey` replays the original order safely instead of creating duplicate orders (scoped strictly to the owning `userId`).
+  U->>API: add_to_cart (dishId, qty) — client price ignored
+  API->>DB: Verify restaurant open (Asia/Kolkata) & dish available; read DB price
+  API-->>U: CartDto (exact integer paise)
 
----
+  U->>API: preview_order / POST /checkout/preview (addressId, couponCode?)
+  API->>DB: Verify address ownership, hours, coupon, dietary/allergen warnings
+  API->>DB: Compute SHA-256 fingerprints (cart + address + safety profile)
+  API->>DB: Persist CheckoutConfirmation (cfm_*, PENDING, TTL = 10 min)
+  API-->>U: CheckoutPreviewDto (totalPaise, requiresHighValueConfirmation, safetyWarnings)
 
-## 9. Allergy and Dietary Guardrails
+  opt totalPaise > 200,000 (₹2,000)
+    U->>API: POST /checkout/confirm (confirmationId)
+    API->>DB: Mark highValueConfirmed = true
+  end
 
-- **Hard catalog filtering:** Restaurant search, menu queries (`get_menu`), personalized recommendations (`get_recommendations`), group-order cross-participant checks, and AI Genie discovery filter strictly against normalized dietary (`veg`, `vegan`, `jain`, `egg`, `nonveg`) and allergen (`dairy`, `egg`, `gluten`, `peanut`, `shellfish`, `soy`, `tree_nut`) records before ranking or responding.
-- **Evaluation strictness:** `POST /api/eval/token` saves every declared allergen with `severity: 'SEVERE'`.
-- **Checkout warnings:** `evaluateSafetyWarnings` surfaces structured `ALLERGEN_CONFLICT` and `DIETARY_MISMATCH` warnings inside checkout preview so users see explicit catalog conflicts before confirming.
-- **Untrusted catalog defense:** `sanitizeCatalogText` strips control characters and attaches `UNTRUSTED_DATA_NOTICE` on catalog-returning MCP tools (`search_restaurants`, `get_menu`, `get_recommendations`) so embedded prompt injections are neutralized.
-- **Honest disclaimer:** Catalog allergen metadata is record-based and **not** a lab-certified allergen-free guarantee.
-
----
-
-## 10. Order Lifecycle & Tracking
-
-```text
-PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED
-   \         \
-    \---------> CANCELLED (customer-permitted from PLACED / ACCEPTED only)
+  U->>API: place_order / POST /orders (confirmationId, explicitConfirm: true, idempotencyKey?)
+  API->>API: Reject if explicitConfirm !== true (400) or high-value unconfirmed (400)
+  API->>DB: Check idempotencyKey replay (same user -> return original order)
+  API->>DB: Atomic updateMany WHERE status=PENDING AND usedAt IS NULL AND expiresAt > now
+  Note over API,DB: Expired -> 410 CONFIRMATION_EXPIRED | Reused -> 409 CONFIRMATION_ALREADY_USED
+  API->>DB: Re-verify restaurant open + create Order, OrderItem snapshots, Payment, StatusHistory
+  API-->>U: 201 Created OrderDto (or 200 idempotent replay)
 ```
 
-- Order status transitions are enforced server-side (`canTransitionOrderStatus` / `canCustomerCancelOrder`) and logged into `order_status_history`, `audit_logs`, and in-app `notifications`.
-- Delivery tracking (`track_order`, `/orders/:orderId`) uses Haversine distance and clearly flagged simulated progress (`isSimulatedProgress: true`, rounded destination coordinates `~550 m`).
-- Payments are stubbed (`COD` / `ONLINE_PLACEHOLDER`); no real card/UPI funds are captured.
+---
+
+## G. Order Lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> PLACED : explicitConfirm + atomic claim
+  PLACED --> ACCEPTED : Admin / restaurant transition
+  ACCEPTED --> PREPARING : Admin / restaurant transition
+  PREPARING --> OUT_FOR_DELIVERY : Admin / restaurant transition
+  OUT_FOR_DELIVERY --> DELIVERED : Final delivery
+  PLACED --> CANCELLED : Customer cancel (reason required)
+  ACCEPTED --> CANCELLED : Customer cancel (reason required)
+  DELIVERED --> [*]
+  CANCELLED --> [*]
+```
+
+Every transition logs `OrderStatusHistory`, `AuditLog`, and an idempotent in-app `Notification` (deduped via `dedupeKey`). Customer cancellation is rejected once preparation starts (`PREPARING` or later).
 
 ---
 
-## 11. Evaluation Architecture
+## H. Group-Order Workflow
 
-| Layer                            | Script / Suite                                      | Mode                                                                               | Purpose                                                                                                                                                                                                               |
-| -------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Official intent runner           | `pnpm eval:run` (`scripts/run-evaluation.mjs`)      | Simulated local deterministic (`NullAiProvider` + official 120/3,000 JSON catalog) | Evaluates all 40 official intents; measures task success, diet/allergen/budget violations, unauthorized orders, tool calls, real latency, and `$0` AI cost; outputs JSON + Markdown reports under `docs/evaluations/` |
-| Live MCP contract evaluator      | `pnpm eval:mcp:live` (`scripts/mcp-live-eval.mjs`)  | Live HTTP against deployed `/mcp` (non-destructive)                                | Tests auth rejection, hijack `403`, 13 tools, diet/allergen filtering, forged-price ignoring, cart isolation, expiring preview, `explicitConfirm: false` refusal, and cleanup without placing real orders             |
-| Isolated MCP contract invariants | `tests/evaluations/mcp-contract-invariants.test.ts` | Local mock HTTP transport                                                          | Tests all 8 mandatory tools and every security invariant including expiry, replay, closed restaurant, high-value confirmation, `track_order`, and `cancel_order`                                                      |
-| Unit / Security / Evals          | `tests/unit`, `tests/security`, `tests/evaluations` | Local Vitest                                                                       | Regression suites covering `POST /api/eval/token`, multilingual 72-case eval, recommendation 51-case safety matrix, context eval, observability, and security utilities                                               |
-| Live DB integration              | `tests/integration/*-live.test.ts`                  | Isolated disposable rows on Supabase                                               | End-to-end persistence verification (cleaned up in `afterAll`)                                                                                                                                                        |
+```mermaid
+flowchart LR
+  Host["Organizer (User A)"] --> Create["POST /api/v1/groups\n(restaurantId, title, maxParticipants, expiry)"]
+  Create --> Code["Unique Invite Code\n(status = OPEN)"]
+  Member["Participant (User B)"] --> Join["POST /api/v1/groups/join\n(validates auth, expiry, duplicate 409, status)"]
+  Host --> ItemsA["Add / Update Shared Items\n(server DB pricing)"]
+  Member --> ItemsB["Add / Update Shared Items\n(cross-participant allergy check)"]
+  ItemsA --> Preview["Organizer-only\nPOST /groups/:id/checkout/preview\n(non-organizer -> 403 ORGANIZER_ONLY)"]
+  ItemsB --> Preview
+  Preview --> Hv["If > ₹2,000:\nPOST /groups/:id/checkout/confirm"]
+  Hv --> Place["Organizer-only\nPOST /groups/:id/checkout/place\n(explicitConfirm + idempotencyKey)"]
+  Place --> Order["Single Group Order\n(status = ORDERED)"]
+  Create -.-> Cancel["Organizer cancels\nPATCH /groups/:id/status { CANCELLED }"]
+```
+
+Non-members attempting `GET /api/v1/groups/:groupId` receive `404`. Participants cannot preview or place the group order (`403 ORGANIZER_ONLY`).
 
 ---
 
-## 12. Deployment Architecture
+## I. Hybrid & Context-Aware Recommendation Engine
 
-| Component         | Platform                                             | Manifest                   | Key Operational Notes                                                                                                                                                            |
-| ----------------- | ---------------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Frontend SPA      | Vercel (`https://twiggy-genie-liart-eta.vercel.app`) | [vercel.json](vercel.json) | `pnpm build:packages && pnpm build:web` → `apps/web/dist`; SPA fallback rewrite `/(.*) -> /index.html`                                                                           |
-| Backend API + MCP | Render (`https://twiggy-genie-mb3w.onrender.com`)    | [render.yaml](render.yaml) | Node `22.18.0`; builds `@twiggy/database`, packages, and `@twiggy/api`; health check `/health/ready`; **single instance** (in-memory MCP sessions, caches, rate limits, metrics) |
-| Database          | Supabase PostgreSQL                                  | `database/prisma/`         | Pooler `DATABASE_URL` + direct `DIRECT_URL`; 7 migrations applied; `120` restaurants / `3,000` dishes / `840` hours preserved                                                    |
+```mermaid
+flowchart TD
+  Req["Recommendation Request (userId, optional city/budget/mealSlot/weather)"] --> Prof["Load User Profile + History + Favorites"]
+  Prof --> HardFilter["HARD SAFETY FILTERS (before scoring)\n1. Exclude closed restaurants\n2. Exclude unavailable dishes\n3. Enforce dietary classification (veg/vegan/jain/egg)\n4. Exclude ALL catalog allergens in profile\n5. Enforce maxBudget when specified"]
+  HardFilter --> Context["Context Enrichment\n• Meal slot (IST hour)\n• Indian season\n• Optional Open-Meteo weather (0.1° rounded coords, 30m cache)"]
+  Context --> Score["Weighted Hybrid Scorer\n(preference match + cuisine + rating + ETA/distance\n+ price fit + recency decay + context bonus)"]
+  Score --> Conf["Deterministic Confidence\n(LOW / MEDIUM / HIGH) + Human-Readable Explanations"]
+  Conf --> Out["Ranked Safe Dishes + Allergen Disclaimer"]
+```
 
-**Environment variable names only (never commit values):** `NODE_ENV`, `NODE_VERSION`, `PORT`, `API_HOST`, `LOG_LEVEL`, `CORS_ORIGIN`, `COOKIE_SAME_SITE`, `DATABASE_URL`, `DIRECT_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE`, `AI_PROVIDER`, `AI_MODEL`, `GEMINI_API_KEY`, `AI_TIMEOUT_MS`, `AI_MAX_RETRIES`, `WEATHER_PROVIDER`, `SLOW_REQUEST_THRESHOLD_MS`, `SHUTDOWN_TIMEOUT_MS`, and frontend `VITE_API_BASE_URL`.
+Hard safety constraints always execute **before** scoring; no popularity, weather, or personalization score can promote an allergen-conflicting or diet-violating dish.
+
+---
+
+## J. Production Deployment Architecture
+
+```mermaid
+flowchart TB
+  Internet["Public Users & Evaluators (HTTPS)"]
+  Vercel["Vercel Edge / Static SPA\nhttps://twiggy-genie-liart-eta.vercel.app\n(vercel.json, apps/web/dist)"]
+  Render["Render Web Service (Node 22.18.0, 1 instance)\nhttps://twiggy-genie-mb3w.onrender.com\n(render.yaml, trust proxy = 1)"]
+  Supa["Supabase PostgreSQL\nTransaction Pooler (:6543) + Direct (:5432)\n(7 Prisma migrations, 120R / 3000D / 840H)"]
+  Ext["External Optional APIs\n• Google Gemini REST\n• Open-Meteo Weather"]
+
+  Internet --> Vercel
+  Internet -->|"REST /api/v1/*, /api/eval/token, /mcp"| Render
+  Vercel -->|"VITE_API_BASE_URL + CORS_ORIGIN + SameSite=None Cookie"| Render
+  Render --> Supa
+  Render -.-> Ext
+```
+
+---
+
+## Architectural Rationale & Trade-Offs
+
+### Why Hybrid Deterministic + LLM Architecture?
+
+Pure LLM routing is non-deterministic, vulnerable to prompt injection, slow, and expensive. Twiggy Genie X uses deterministic TypeScript logic (`packages/ai-engine`) for safety-critical routing, intent/entity extraction, cart/order state transitions, language detection, and local analytics, invoking Gemini **only** to polish non-transactional verified fact summaries. When Gemini is disabled or unavailable, the app remains functional with `NullAiProvider` / deterministic fallback.
+
+### Why Backend Guardrails Are Separate from Prompts
+
+System prompts are probabilistic suggestions; attackers can inject instructions via user messages or restaurant descriptions. Enforcing authentication, `userId` scoping, Zod schemas, catalog allergen/diet filters, integer-paise pricing, confirmation expiry, and high-value consent inside TypeScript + PostgreSQL ensures **even a fully compromised prompt cannot bypass backend security**.
+
+### Why Prices Are Server-Authoritative
+
+Cart items and MCP tool inputs never trust client-submitted prices or totals. Every subtotal, coupon discount, tax (`5%` default bps), delivery charge, and total is recomputed from authoritative PostgreSQL dish prices using integer paise (`rupeesToPaise`) to eliminate floating-point drift and tampering.
+
+### Why Confirmation IDs Are Required
+
+Single-turn chat commands and buggy client retries must never accidentally place orders. Requiring a server-issued `cfm_*` preview bound by SHA-256 fingerprints (`cart + address + safety profile`), a 10-minute TTL, atomic single-use claiming, `explicitConfirm: true`, and secondary consent above `₹2,000` guarantees explicit user intent and blocks replay attacks.
+
+### How Per-User MCP Isolation Works
+
+Every `/mcp` session requires a valid Bearer JWT verified against live `user.isActive`, creates its own `McpServer` bound permanently to `auth.userId`, rejects cross-user `mcp-session-id` access with `403`, and exposes zero `userId` tool parameters.
+
+### How JWT and Refresh Tokens Work
+
+Short-lived HS256 access tokens stay in memory (never `localStorage`). Refresh tokens stay in `HttpOnly; Secure; SameSite=None` cookies, hashed with SHA-256 in PostgreSQL, rotated on use, and trigger full-account session revocation if a revoked token is replayed.
+
+### How Allergens and Diet Restrictions Are Enforced
+
+Catalog filtering runs deterministically before ranking in discovery, menus, recommendations, and Genie queries, while `POST /api/eval/token` saves declared allergens as `SEVERE`. Checkout preview surfaces `ALLERGEN_CONFLICT` and `DIETARY_MISMATCH` warnings (`evaluateSafetyWarnings`) so conflicts are visible prior to confirmation.
+
+### How SSE Streaming Works
+
+`POST /api/v1/genie/chat/stream` streams structured Server-Sent Events (`meta`, `intent`, `tool_start`, `tool_end`, `delta`, `error`, `done`) so clients show real-time tool progress and incremental responses without exposing raw backend exceptions.
+
+### How Weather and Contextual Recommendations Work
+
+`OpenMeteoWeatherProvider` calls the key-less Open-Meteo endpoint using coordinates rounded to `0.1°` (~11 km, protecting exact user location) with a 30-minute TTL cache. Combined with IST meal slots and Indian seasons, it adds bounded contextual bonuses only after hard safety filters pass.
+
+### Which Components Are Simulated
+
+- **Payments:** Stubbed (`COD` / `ONLINE_PLACEHOLDER`); no real money/card/UPI processing.
+- **Delivery Tracking & ETA:** Haversine distance approximation and simulated progress (`isSimulatedProgress: true`, destination rounded `~550 m`).
+- **Offline Evaluations:** `pnpm eval:run` runs `GenieAgent` with `NullAiProvider` against the official local JSON catalog stub (no external API calls).
+- **Allergen Labels:** Based on catalog records, **not** lab-certified allergen-free guarantees.
+
+### Current Scaling Limitations & Trade-Offs
+
+- **Single-instance in-memory state:** MCP sessions (`30m` TTL), `express-rate-limit` counters, `ApiMetricsRegistry`, recommendation/analytics TTL caches, and weather cache live in process memory. Horizontal scaling beyond 1 Render instance requires Redis/shared state.
+- **Cross-site cookies:** Separate `*.vercel.app` and `*.onrender.com` domains rely on `SameSite=None; Secure`; strict third-party-cookie-blocking browsers may prefer custom subdomains sharing a root domain.
+- **Supabase connection pooling:** Session-mode pooling (`:5432`) caps concurrent clients at `15`; production `DATABASE_URL` should use Supabase's transaction pooler (`:6543`, `?pgbouncer=true&sslmode=require`) with `DIRECT_URL` on `:5432` for migrations.
+- **Gemini live latency:** Phase 11.2 observed `fallbackUsed=true` (`29.9s–41.8s`) on live Render Gemini-polished turns; inspect Render logs for `GEMINI_API_KEY` / `AI_MODEL` status or set `AI_PROVIDER=none`.

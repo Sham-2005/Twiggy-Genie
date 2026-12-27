@@ -12,12 +12,15 @@ import type {
 import { createApp } from '../../apps/api/src/app.js';
 import { loadEnv } from '../../apps/api/src/config/env.js';
 import { createEvalTokenRateLimiter } from '../../apps/api/src/middleware/rate-limit.js';
+import type { CommerceRepository } from '../../apps/api/src/repositories/commerce-contracts.js';
 import type {
   ApiRepositories,
   AuditLogInput,
   StoredRefreshToken,
   StoredUser,
 } from '../../apps/api/src/repositories/contracts.js';
+import type { CartService } from '../../apps/api/src/services/cart.service.js';
+import type { CheckoutOrderService } from '../../apps/api/src/services/checkout-order.service.js';
 
 const DIET_CATALOG: PreferenceOptionDto[] = [
   { id: 'diet-veg', code: 'veg', label: 'Vegetarian', description: null },
@@ -189,11 +192,51 @@ describe('POST /api/eval/token contract & security', () => {
     refreshExpiresIn: '7d',
   };
 
+  const emptyCommerceRepo: CommerceRepository = {
+    listRestaurants: () =>
+      Promise.resolve({
+        items: [],
+        pagination: {
+          page: 1,
+          limit: 10,
+          total: 0,
+          totalPages: 0,
+          hasNextPage: false,
+          hasPrevPage: false,
+        },
+      }),
+    getRestaurantById: () => Promise.resolve(null),
+    getRestaurantHours: () => Promise.resolve(null),
+    listDishes: () =>
+      Promise.resolve({
+        items: [],
+        pagination: {
+          page: 1,
+          limit: 10,
+          total: 0,
+          totalPages: 0,
+          hasNextPage: false,
+          hasPrevPage: false,
+        },
+      }),
+    getDishById: () => Promise.resolve(null),
+    getDishAvailabilityContext: () => Promise.resolve(null),
+    listCategories: () => Promise.resolve([]),
+  };
+
+  let mcpCleanup: (() => Promise<void>) | undefined;
+
   beforeAll(async () => {
     const app = createApp(testEnv, {
       repositories: store.repositories,
+      commerceRepository: emptyCommerceRepo,
+      cartService: {} as unknown as CartService,
+      checkoutOrderService: {} as unknown as CheckoutOrderService,
       jwtConfig,
       evalRateLimiter: createEvalTokenRateLimiter(30, 60_000),
+      onRegisterMcpCleanup: (fn) => {
+        mcpCleanup = fn;
+      },
     });
     server = await new Promise<Server>((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => {
@@ -205,6 +248,7 @@ describe('POST /api/eval/token contract & security', () => {
   });
 
   afterAll(async () => {
+    await mcpCleanup?.();
     await new Promise<void>((resolve) => {
       server.close(() => {
         resolve();
@@ -279,6 +323,61 @@ describe('POST /api/eval/token contract & security', () => {
         headers: { Authorization: `Bearer ${token}` },
       });
       expect(adminRes.status).toBe(403);
+
+      // Token accepted directly by POST /mcp and reflects submitted profile
+      const initRes = await fetch(`${baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'eval-token-test', version: '1.0' },
+          },
+        }),
+      });
+      expect(initRes.status).toBe(200);
+      const sessionId = initRes.headers.get('mcp-session-id') ?? '';
+      expect(sessionId.length).toBeGreaterThan(0);
+
+      const mcpProfRes = await fetch(`${baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${token}`,
+          'mcp-session-id': sessionId,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'get_profile', arguments: {} },
+        }),
+      });
+      expect(mcpProfRes.status).toBe(200);
+      const mcpText = await mcpProfRes.text();
+      const mcpDataLine = mcpText.split(/\r?\n/).find((l) => l.startsWith('data: '));
+      const mcpJson = (mcpDataLine ? JSON.parse(mcpDataLine.slice(6)) : JSON.parse(mcpText)) as {
+        result?: { isError?: boolean; structuredContent?: { profile?: UserProfileDto } };
+      };
+      expect(mcpJson.result?.isError).toBeFalsy();
+      expect(mcpJson.result?.structuredContent?.profile?.preferredCity).toBe(c.city);
+      expect(mcpJson.result?.structuredContent?.profile?.budgetMax).toBe(c.budget);
+      expect(
+        mcpJson.result?.structuredContent?.profile?.dietaryPreferences.map((d) => d.code),
+      ).toEqual([c.expectedCatalog]);
+      await fetch(`${baseUrl}/mcp`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}`, 'mcp-session-id': sessionId },
+      });
     }
 
     // Zero refresh tokens minted across all eval requests
