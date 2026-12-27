@@ -159,7 +159,7 @@ sequenceDiagram
   S-->>C: ToolResult + structuredContent (+ untrustedDataNotice on catalog tools)
 
   C->>R: DELETE /mcp (mcp-session-id)
-  R-->>C: 200 OK (transport closed, session evicted; next call -> 404)
+  R-->>C: 200 OK (transport closed; session evicted; subsequent call returns HTTP 404)
 ```
 
 - Idle sessions expire after **30 minutes** (`SESSION_TTL_MS`).
