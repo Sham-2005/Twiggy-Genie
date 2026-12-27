@@ -103,29 +103,29 @@ Official dataset integrity: `restaurants` (`R001`–`R120`), `dishes` (`D0001`�
 ```mermaid
 sequenceDiagram
   participant Client as Browser / API Client
-  participant Auth as /api/v1/auth & /api/eval
+  participant Auth as Authentication Routes
   participant Mw as requireAuth & requireRole
   participant DB as Supabase PostgreSQL
 
-  Client->>Auth: POST /api/v1/auth/register or /login
-  Auth->>DB: Verify bcryptjs (cost 12) / create CUSTOMER
+  Client->>Auth: Register or login request
+  Auth->>DB: Verify password hash or create CUSTOMER account
   Auth->>DB: Persist SHA-256 refresh token digest
-  Auth-->>Client: Access JWT (15m, memory) + HttpOnly Secure SameSite=None Cookie
+  Auth-->>Client: Short-lived access JWT and secure HttpOnly refresh cookie
 
   Note over Client,Auth: Evaluator isolation path (zero refresh token minted)
-  Client->>Auth: POST /api/eval/token { diet, allergens, city, budget }
-  Auth->>DB: Pre-validate catalog codes, create eval+<uuid>@eval.twiggy.local (CUSTOMER)
-  Auth-->>Client: 200 OK { "token": "<HS256 access JWT>" }
+  Client->>Auth: POST /api/eval/token with diet, allergens, city and budget
+  Auth->>DB: Validate catalog codes and create an isolated evaluator CUSTOMER account
+  Auth-->>Client: HTTP 200 with a signed access token
 
-  Client->>Mw: Protected Request (Authorization: Bearer <access JWT>)
-  Mw->>Mw: Verify HS256, issuer, audience, typ="access", exp, role
+  Client->>Mw: Protected request with Bearer access token
+  Mw->>Mw: Verify signature, issuer, audience, token type, expiry and role
   Mw->>DB: Check live user.isActive (immediate block after deletion)
-  Mw-->>Client: 401 if missing/invalid/deactivated; 403 if role != ADMIN on admin routes
+  Mw-->>Client: Return HTTP 401 for invalid authentication or HTTP 403 for insufficient admin role
 
-  Client->>Auth: POST /api/v1/auth/refresh
-  Auth->>DB: Lookup SHA-256 hash; if already revoked -> revoke ALL user sessions + audit
-  Auth->>DB: Rotate refresh token and issue new access JWT
-  Auth-->>Client: 200 OK (rotated tokens)
+  Client->>Auth: Request access-token refresh
+  Auth->>DB: Check refresh-token digest and revoke all sessions if token reuse is detected
+  Auth->>DB: Rotate refresh token and issue a new access token
+  Auth-->>Client: HTTP 200 with rotated tokens
 ```
 
 - Access tokens (`JWT_ACCESS_SECRET`) and refresh tokens (`JWT_REFRESH_SECRET`) use **distinct** HS256 signing secrets.
@@ -147,19 +147,19 @@ sequenceDiagram
 
   C->>L: POST /mcp (initialize, Bearer JWT)
   L->>A: Rate limit OK
-  A-->>R: req.auth { userId, role }
-  R->>S: Create session UUID + McpServer bound to auth.userId
-  R-->>C: 200 OK + mcp-session-id header (exposed via CORS)
+  A-->>R: Attach authenticated user identity and role to request
+  R->>S: Create session and bind McpServer to the authenticated user
+  R-->>C: HTTP 200 with mcp-session-id response header
 
-  C->>R: POST /mcp (tools/call, Bearer JWT, mcp-session-id)
-  R->>R: Assert session exists (else 404) & session.userId === auth.userId (else 403)
-  R->>S: Validate tool args via Zod (no userId or price params accepted)
-  S->>B: Execute service scoped strictly to session userId
+  C->>R: Call an MCP tool with Bearer JWT and mcp-session-id
+  R->>R: Verify session exists and belongs to the authenticated user
+  R->>S: Validate tool arguments with Zod; reject userId and client price fields
+  S->>B: Execute service scoped to the authenticated session user
   B-->>S: Authoritative DB DTO
-  S-->>C: ToolResult + structuredContent (+ untrustedDataNotice on catalog tools)
+  S-->>C: Return tool result and structured content with catalog trust notice where applicable
 
-  C->>R: DELETE /mcp (mcp-session-id)
-  R-->>C: 200 OK (transport closed; session evicted; subsequent call returns HTTP 404)
+  C->>R: Close MCP session using mcp-session-id
+  R-->>C: HTTP 200; close transport and evict session; later requests receive HTTP 404
 ```
 
 - Idle sessions expire after **30 minutes** (`SESSION_TTL_MS`).
@@ -199,28 +199,28 @@ sequenceDiagram
   participant API as Cart & CheckoutOrderService
   participant DB as Supabase PostgreSQL
 
-  U->>API: add_to_cart (dishId, qty) — client price ignored
-  API->>DB: Verify restaurant open (Asia/Kolkata) & dish available; read DB price
-  API-->>U: CartDto (exact integer paise)
+  U->>API: Add dish and quantity to cart; ignore any client-supplied price
+  API->>DB: Check restaurant hours and dish availability; read authoritative database price
+  API-->>U: Return cart with authoritative integer-paise prices
 
-  U->>API: preview_order / POST /checkout/preview (addressId, couponCode?)
-  API->>DB: Verify address ownership, hours, coupon, dietary/allergen warnings
-  API->>DB: Compute SHA-256 fingerprints (cart + address + safety profile)
-  API->>DB: Persist CheckoutConfirmation (cfm_*, PENDING, TTL = 10 min)
-  API-->>U: CheckoutPreviewDto (totalPaise, requiresHighValueConfirmation, safetyWarnings)
+  U->>API: Request order preview with address and optional coupon
+  API->>DB: Verify address ownership, opening hours, coupon and dietary or allergen warnings
+  API->>DB: Compute SHA-256 fingerprints for cart, address and safety profile
+  API->>DB: Save pending checkout confirmation with ten-minute expiry
+  API-->>U: Return total, high-value confirmation requirement and safety warnings
 
-  opt totalPaise > 200,000 (₹2,000)
-    U->>API: POST /checkout/confirm (confirmationId)
-    API->>DB: Mark highValueConfirmed = true
+  opt Total exceeds 200000 paise (INR 2000)
+    U->>API: Submit the additional high-value confirmation
+    API->>DB: Record high-value confirmation
   end
 
-  U->>API: place_order / POST /orders (confirmationId, explicitConfirm: true, idempotencyKey?)
-  API->>API: Reject if explicitConfirm !== true (400) or high-value unconfirmed (400)
-  API->>DB: Check idempotencyKey replay (same user -> return original order)
-  API->>DB: Atomic updateMany WHERE status=PENDING AND usedAt IS NULL AND expiresAt > now
-  Note over API,DB: Expired -> 410 CONFIRMATION_EXPIRED | Reused -> 409 CONFIRMATION_ALREADY_USED
-  API->>DB: Re-verify restaurant open + create Order, OrderItem snapshots, Payment, StatusHistory
-  API-->>U: 201 Created OrderDto (or 200 idempotent replay)
+  U->>API: Place order with confirmation ID, explicit consent and optional idempotency key
+  API->>API: Reject missing explicit consent or unconfirmed high-value checkout with HTTP 400
+  API->>DB: Check idempotency key and return the original order for a same-user replay
+  API->>DB: Atomically claim an unused, pending and unexpired confirmation
+  Note over API,DB: Expired confirmations return HTTP 410; reused confirmations return HTTP 409
+  API->>DB: Recheck restaurant availability and create order, item snapshots, payment and status history
+  API-->>U: Return HTTP 201 for a new order or HTTP 200 for an idempotent replay
 ```
 
 ---
